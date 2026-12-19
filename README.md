@@ -145,12 +145,15 @@ checkout is not next to this crate it skips gracefully; point
 `tests/audio_stems.rs` renders stems with the system fluidsynth + an `.sf2`
 (`RSN_TEST_SOUNDFONT` overrides the search; skips when neither is available),
 checks the WAVs are non-silent with a dependency-free RIFF parser, and asserts
-repeat-run determinism.
+repeat-run determinism. The Python test suites are ported as
+`tests/ported_rsn2midi.rs` (134 tests + 3 regression tests),
+`tests/ported_abc2rsn.rs` (76) and `tests/ported_rsn2ly.rs` (21) — see the
+coverage map in `PARITY.md`. Shared MIDI helpers live in `tests/common/mod.rs`.
 
 ## Roadmap
 
 1. (done) `rsn ly` / `rsn pdf` / `rsn audio` ported and wired.
-3. Port the Python test suites (231 tests) as Rust integration tests.
+3. (done) Port the Python test suites (231 tests) as Rust integration tests.
 
 ## License
 

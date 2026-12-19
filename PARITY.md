@@ -145,17 +145,94 @@ values exercised by the corpora match.
 
 ## Known deviations (not exercised by the examples)
 
-1. `BarParser::expand` counts `!`/`*` repeats but does not raise the
-   Python `E303` when one bar exceeds `MAX_BAR_ITEMS` (10 000) items;
-   the whole-file `MAX_REPEATED` check in `render` is enforced.
-2. The harmonic (`\harmN`) range check for non-spelled (tab) notes in
-   `make_atoms` is not enforced; spelled pitches are range-checked in
-   `settle` exactly as in Python.
-3. Chord-symbol/figure validation (`bad_symbols`) uses a hand-rolled
-   approximation of the Python regexes; it only affects W203 warnings,
-   never MIDI bytes.
-4. Motif-reference tail validation is a simplified scan.
+All four former deviations are fixed (regression tests in
+`tests/ported_rsn2midi.rs` / `tests/ported_abc2rsn.rs`):
 
+1. `BarParser::expand` now raises `E303` ("repeats make more than 10000
+   items in this bar") per bar for both `!` and `*`, at the item column —
+   `test_regression_max_bar_items_e303`.
+2. The harmonic (`\harmN`) range check for non-spelled (tab) notes is
+   enforced in `make_atoms` (`E303` pitch outside the MIDI range) —
+   `test_regression_tab_harm_range`.
+3. Chord-symbol/figure validation (`bad_symbols`) is an exact hand
+   matcher for the Python `CHORD`/`FIGURE` regexes (backtracking parts,
+   validated parenthesised parts) — `test_regression_chord_figure_regexes`.
+4. Motif-reference tail validation matches Python `MOTIF_REF` +
+   `MOTIF_TAIL` exactly (optional transpose only with digits, tail on
+   the next two chars, `found` token stops at whitespace/`|,]})`) —
+   `test_malformed_reference`.
+
+Remaining known difference: error/warning messages quote interpolated
+strings with Rust `{:?}` (double quotes) where Python uses `!r` (single
+quotes). Codes, positions and the rest of the message text are identical;
+only the quoting style of embedded tokens differs.
+
+### Bugs found by the ported test suites (all fixed)
+
+- Tied accidentals did not carry across bar lines or into later volta
+  endings (tied-map ends are now rebased to 0 per bar, as in Python, and
+  the `carry` map is keyed by `before`, not by bar index).
+- `load_source_text` evaluated `read_text(path)` eagerly, so
+  `Converter::from_text` read the file anyway and failed for text input.
+- YAML double-quoted scalars did not decode `\uXXXX` escapes and
+  single-quoted scalars mishandled doubled `''` quotes.
+- Frontmatter fields were accepted when indented (nested keys falsely
+  raised `E406`); the UTF-8 error reported byte `0x00` instead of the
+  offending byte.
+- `\rsntrpush:<non-number>` was silently accepted instead of `E302`;
+  exceeding `MAX_PLAYED_BARS` silently truncated the play order instead
+  of raising `E203`.
+- A bar-end mark after a multi-bar rest (`Z2!fine!|`) landed on the
+  first rest bar instead of the last.
+- `Converter` now exposes `stats_end_tick` mirroring Python `stats`.
+
+## Ported test suites
+
+`tests/ported_rsn2midi.rs` (134 Python tests + 3 regression tests),
+`tests/ported_abc2rsn.rs` (76) and `tests/ported_rsn2ly.rs` (21) port the
+Python unittest/pytest suites of the same names. Coverage map
+(Python class -> Rust `#[test]` fns, same names unless noted):
+
+| Python file / class | Rust file | Count |
+| --- | --- | --- |
+| test_rsn2midi.Rhythm | ported_rsn2midi | 8 |
+| test_rsn2midi.Pitch | ported_rsn2midi | 8 |
+| test_rsn2midi.Score | ported_rsn2midi | 6 |
+| test_rsn2midi.Form | ported_rsn2midi | 9 |
+| test_rsn2midi.Errors | ported_rsn2midi | 2 |
+| test_rsn2midi.AccidentalOrder | ported_rsn2midi | 9 |
+| test_rsn2midi.Motifs | ported_rsn2midi | 3 |
+| test_rsn2midi.Validation | ported_rsn2midi | 17 |
+| test_rsn2midi.Declarations | ported_rsn2midi | 6 |
+| test_rsn2midi.Limits | ported_rsn2midi | 2 |
+| test_rsn2midi.CommandLine | ported_rsn2midi | 1 |
+| test_rsn2midi.SpecExamples | ported_rsn2midi | 1 |
+| test_rsn2midi.CheatSheet | ported_rsn2midi | 3 |
+| test_rsn2midi.TimingGestures | ported_rsn2midi | 15 |
+| test_rsn2midi.TempoDynamicsArticulation | ported_rsn2midi | 16 |
+| test_rsn2midi.PitchOrnamentBend | ported_rsn2midi | 28 |
+| test_abc2rsn.Pitch | ported_abc2rsn | 9 |
+| test_abc2rsn.Rhythm | ported_abc2rsn | 11 |
+| test_abc2rsn.Structure | ported_abc2rsn | 14 |
+| test_abc2rsn.FormerLimits | ported_abc2rsn | 8 |
+| test_abc2rsn.Regressions | ported_abc2rsn | 22 |
+| test_abc2rsn.Corpus | ported_abc2rsn | 2 |
+| test_abc2rsn.Robustness | ported_abc2rsn | 3 |
+| test_abc2rsn.FeatureFixtures | ported_abc2rsn | 7 |
+| test_rsn2ly (module functions) | ported_rsn2ly | 21 |
+
+Adaptations (same assertions, different harness): music21 cross-checks
+use the committed expected note lists / `.mid` goldens instead of
+music21; the randomised Robustness mutations use a local xorshift PRNG
+instead of Python `random` (same properties asserted); the boba-tunnel
+corpus test drives the Rust binary instead of the Python scripts and
+skips when the reson8 corpus is absent; `test_generous_input_is_accepted`
+runs on a 64 MiB-stack thread (debug-build recursion); two
+FeatureFixtures tests carry a `_fixture` suffix where the name collided
+with an earlier class (`test_lyrics_fixture`, `test_broken_rhythm_fixture`).
+Skips mirror Python's: SpecExamples/CheatSheet/Corpus return early when
+the oracle checkout is not next to this crate, and the PDF render test
+returns early when `lilypond` is not installed.
 ## Not yet ported
 
 `pdf` and `audio` subcommands are implemented (see LilyPond/PDF/Audio below)

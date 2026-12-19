@@ -1255,4 +1255,45 @@ fn test_bend_on_chord_applies_one_envelope() {
     let (_, mf) = tab_gtr(r"| [6.3,5.2]\bend1 2.10 3.5 3.7 |");
     let vals: Vec<i128> = bends(&mf).iter().map(|x| x.1).collect();
     assert_eq!(*vals.iter().max().unwrap(), 4096);
+}// ---- Regression tests for the former approximated corners (PARITY.md) ----
+#[test]
+fn test_regression_max_bar_items_e303() {
+    // BarParser::expand must raise E303 per-bar (Python rsn2midi.py:990), for both ! and *.
+    for body in ["| c4!10001 d4 e4 f4 |", "| c4*10001 d4 e4 f4 |"] {
+        let e = err_of(&song(body));
+        assert_eq!(e.code, "E303", "body={} err={}", body, e.format());
+        assert!(e.message.contains("repeats make more than 10000 items in this bar"), "body={} msg={}", body, e.message);
+        assert_eq!((e.line,e.col), (4,3), "body={} err={}", body, e.format());
+    }
+    // Just under the limit is accepted (see also test_generous_input_is_accepted).
+    convert(&song("| c4!9999 d4 e4 f4 |"));
 }
+#[test]
+fn test_regression_tab_harm_range() {
+    // Non-spelled (tab) \harmN pitch must be range-checked in make_atoms (E303).
+    let e = err_of(&tab_song("| 1.30\\harm8 2.4 3.3 4.2 |"));
+    assert_eq!(e.code, "E303", "err={}", e.format());
+    assert!(e.message.contains("pitch is outside the MIDI range (note number 130)"), "msg={}", e.message);
+    // In-range harmonic on tab still sounds (Python test_harmonic_on_tab).
+    let (_, mf) = convert(&tab_song("| 1.24\\harm8 2.4 3.3 4.2 |"));
+    assert!(!notes(&mf,None).is_empty());
+}
+#[test]
+fn test_regression_chord_figure_regexes() {
+    // Exact Python CHORD/FIGURE fullmatch: bad parenthesised parts and
+    // doubled prefixes are W203; the Python `good` sets stay warning-free
+    // (also covered by test_unknown_chord_symbols_and_figures / test_chord_suffix_family).
+    let w = warned(&song("ch: | C(#x) |\n| c4 |"), "W203");
+    assert_eq!(w.len(), 1, "w={:?}", w);
+    let w = warned(&song("ch: | Caddno5 |\n| c4 |"), "W203");
+    assert_eq!(w.len(), 1, "w={:?}", w);
+    let w = warned(&song("ch: | C(7,) |\n| c4 |"), "W203");
+    assert_eq!(w.len(), 1, "w={:?}", w);
+    // C#no5 / Cbno5 are valid (root accidental + no5 part) in Python too.
+    let (conv,_) = convert(&song("ch: | C#no5 Cbno5 C(7,9) |\n| c4 |"));
+    assert_eq!(conv.warnings, Vec::<String>::new());
+    let w = warned(&song("| c3 g2 |\nfb: | 5nn 6/ |"), "W203");
+    assert_eq!(w.len(), 2, "w={:?}", w);
+}
+// Motif-tail parity is covered by test_malformed_reference above
+// ($riff@2, $riff:2, $riff^, $riff^x, $riff^-, $, $5 with exact E303 + position).
