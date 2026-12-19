@@ -794,7 +794,7 @@ waltz.rsn:15:1 warning RSN-W201: lyric bar 3 has 5 syllables for 4 notes
 | `W305` | Inline `\time` on one staff leaves parallel staves with different meters in the same bar | 05 |
 | `W306` | Chord or figure bar whose explicit durations/weights do not sum to the meter | 08 |
 
-`W303` is reserved and unused, and `rsn2midi.py` never emits it: warning on every unplayed element would make valid spec examples warn, so the code is held rather than renumbered. `rsn2midi.py` emits every other code above: it reads every element of all three levels, and its guide lists the ones it reads but does not play. It reports `W302` only when the same accidental is already written earlier in the bar, not when it repeats the key signature.
+`W303` is reserved and unused, and `rsn midi` never emits it: warning on every unplayed element would make valid spec examples warn, so the code is held rather than assigned. `rsn midi` emits every other code above: it reads every element of all three levels, and `docs/usage-manual.md` lists the ones it reads but does not play. It reports `W302` only when the same accidental is already written earlier in the bar, not when it repeats the key signature.
 
 Code ranges: `E1xx` rhythm, `E2xx` systems and form, `E3xx` tokens and syntax, `E4xx` declarations, motifs and files, `W2xx` alignment, `W3xx` style and tooling. New codes are only ever added, never reused.
 
@@ -1218,6 +1218,8 @@ Revision 2 keeps the version number 1.0 because no file has been published under
 | Validation | Codes `W204` and `W304` added; `E105`, `E305`, `E401` and `W203` described more exactly | 11 |
 | Accidentals | Order of accidentals shared by voices on one staff stated | 03 |
 | Lyrics | A leading + puts a syllable on a tied-into note (+la), so ABC lyrics convert without loss | 08, 12 |
+| Tools | Rust port, 2026-12-19: the `rsn` binary is the implementation (`midi`, `abc`, `ly`, `pdf`, `audio`, `transcribe`, `pipeline`); chord realization is the `--realize-chords` CLI option, not notation | 11, 14, 17 |
+| Tools | The former Python implementation is retired and archived as a git bundle (`archive/rsn-python-legacy.bundle`); dated 2026-12-19, its per-tool commands must not be followed — use the Rust `rsn` subcommands (see `docs/usage-manual.md`) | 16 |
 
 ---
 
@@ -1234,7 +1236,7 @@ Revision 2 keeps the version number 1.0 because no file has been published under
 5. Use `@n` to give an item n shares, or `:4`, `:8.` for exact note values. Never put both on one item.
 6. Lines with no blank line between them form a **system**. They MUST have the same number of bars and the same bar lines (repeats included).
 7. A blank line ends a system.
-8. After writing, run `python rsn2midi.py file.rsn --check` and fix every error it reports.
+8. After writing, run `rsn midi file.rsn --check` and fix every error it reports.
 
 ### File skeleton
 
@@ -1508,4 +1510,4 @@ These system mistakes need more than one line, so they have no single-bar exampl
 2. Every bar adds up: equal shares, weights, or exact values that fill the time signature.
 3. All lines of a system have the same number of bars and the same bar lines.
 4. Every slur `(` has a `)`, every hairpin `\<` or `\>` has a `\!` or a following dynamic, and every tie `~` leads to the same pitch.
-5. Run `python rsn2midi.py song.rsn --check`. Each error names the file, line, column and code, so fix that spot and run it again.
+5. Run `rsn midi song.rsn --check`. Each error names the file, line, column and code, so fix that spot and run it again.

@@ -11,7 +11,7 @@ Everything needed to write valid RSN (Readable Sheet Notation) files. Load this 
 5. Use `@n` to give an item n shares, or `:4`, `:8.` for exact note values. Never put both on one item.
 6. Lines with no blank line between them form a **system**. They MUST have the same number of bars and the same bar lines (repeats included).
 7. A blank line ends a system.
-8. After writing, run `python rsn2midi.py file.rsn --check` and fix every error it reports.
+8. After writing, run `rsn midi file.rsn --check` and fix every error it reports.
 
 ## File skeleton
 
@@ -119,7 +119,7 @@ A suffix out of order is `RSN-E301` (unknown token), or `RSN-E302` (unknown comm
 
 Ornaments, glissando, harmonics and tab bends are played in MIDI (06, 09, 14): a trill alternates main/auxiliary at 32nds inside its own note, a turn sits at the end of its note when another note follows, and bends/slides/vibrato use pitch bend within +-2 semitones (stated by RPN). `\harm2`, `\harm3`, `\harm4` sound the named partial. Hammer-on/pull-off do not re-attack. A command written after a space is an event at that point in the bar: `\p c4 d4`. Ornaments must touch their note: `c4\trill`, not `c4 \trill`.
 
-**Meter and key changes with several staves.** `\time` and `\key` inside a bar change only the staff they are written on, from that point. `\time` goes before the first note of the bar. If one staff gets `\time 3/4` and the others do not, the staves drift apart, with no error. For a change that applies to everyone, write `time 3/4` (no backslash) on its own line between two systems. To change mid-system, repeat `\time 3/4` in the same bar of every staff. `\tempo` always applies to the whole score.
+**Meter and key changes with several staves.** `\time` and `\key` inside a bar change only the staff they are written on, from that point. `\time` goes before the first note of the bar. If one staff gets `\time 3/4` and the others do not, the staves drift apart and the converter warns (`RSN-W305`, at the `\time`). For a change that applies to everyone, write `time 3/4` (no backslash) on its own line between two systems. To change mid-system, repeat `\time 3/4` in the same bar of every staff. `\tempo` always applies to the whole score.
 
 ## Bar lines, repeats, navigation
 
@@ -285,4 +285,4 @@ These system mistakes need more than one line, so they have no single-bar exampl
 2. Every bar adds up: equal shares, weights, or exact values that fill the time signature.
 3. All lines of a system have the same number of bars and the same bar lines.
 4. Every slur `(` has a `)`, every hairpin `\<` or `\>` has a `\!` or a following dynamic, and every tie `~` leads to the same pitch.
-5. Run `python rsn2midi.py song.rsn --check`. Each error names the file, line, column and code, so fix that spot and run it again.
+5. Run `rsn midi song.rsn --check`. Each error names the file, line, column and code, so fix that spot and run it again.

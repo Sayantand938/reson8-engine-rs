@@ -11,7 +11,7 @@
 5. Use `@n` to give an item n shares, or `:4`, `:8.` for exact note values. Never put both on one item.
 6. Lines with no blank line between them form a **system**. They MUST have the same number of bars and the same bar lines (repeats included).
 7. A blank line ends a system.
-8. After writing, run `python rsn2midi.py file.rsn --check` and fix every error it reports.
+8. After writing, run `rsn midi file.rsn --check` and fix every error it reports.
 
 ## File skeleton
 
@@ -285,4 +285,4 @@ These system mistakes need more than one line, so they have no single-bar exampl
 2. Every bar adds up: equal shares, weights, or exact values that fill the time signature.
 3. All lines of a system have the same number of bars and the same bar lines.
 4. Every slur `(` has a `)`, every hairpin `\<` or `\>` has a `\!` or a following dynamic, and every tie `~` leads to the same pitch.
-5. Run `python rsn2midi.py song.rsn --check`. Each error names the file, line, column and code, so fix that spot and run it again.
+5. Run `rsn midi song.rsn --check`. Each error names the file, line, column and code, so fix that spot and run it again.

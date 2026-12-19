@@ -35,3 +35,5 @@ Revision 2 keeps the version number 1.0 because no file has been published under
 | Validation | Codes `W204` and `W304` added; `E105`, `E305`, `E401` and `W203` described more exactly | 11 |
 | Accidentals | Order of accidentals shared by voices on one staff stated | 03 |
 | Lyrics | A leading + puts a syllable on a tied-into note (+la), so ABC lyrics convert without loss | 08, 12 |
+| Tools | Rust port, 2026-12-19: the `rsn` binary is the implementation (`midi`, `abc`, `ly`, `pdf`, `audio`, `transcribe`, `pipeline`); chord realization is the `--realize-chords` CLI option, not notation | 11, 14, 17 |
+| Tools | The former Python implementation is retired and archived as a git bundle (`archive/rsn-python-legacy.bundle`); dated 2026-12-19, its per-tool commands must not be followed — use the Rust `rsn` subcommands (see `docs/usage-manual.md`) | 16 |

@@ -61,6 +61,6 @@ waltz.rsn:15:1 warning RSN-W201: lyric bar 3 has 5 syllables for 4 notes
 | `W305` | Inline `\time` on one staff leaves parallel staves with different meters in the same bar | 05 |
 | `W306` | Chord or figure bar whose explicit durations/weights do not sum to the meter | 08 |
 
-`W303` is reserved and unused, and `rsn2midi.py` never emits it: warning on every unplayed element would make valid spec examples warn, so the code is held rather than renumbered. `rsn2midi.py` emits every other code above: it reads every element of all three levels, and its guide lists the ones it reads but does not play. It reports `W302` only when the same accidental is already written earlier in the bar, not when it repeats the key signature.
+`W303` is reserved and unused, and `rsn midi` never emits it: warning on every unplayed element would make valid spec examples warn, so the code is held rather than assigned. `rsn midi` emits every other code above: it reads every element of all three levels, and `docs/usage-manual.md` lists the ones it reads but does not play. It reports `W302` only when the same accidental is already written earlier in the bar, not when it repeats the key signature.
 
 Code ranges: `E1xx` rhythm, `E2xx` systems and form, `E3xx` tokens and syntax, `E4xx` declarations, motifs and files, `W2xx` alignment, `W3xx` style and tooling. New codes are only ever added, never reused.

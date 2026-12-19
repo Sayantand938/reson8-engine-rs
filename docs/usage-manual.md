@@ -1,0 +1,320 @@
+# `rsn` operator manual
+
+The single Rust binary `rsn` is the whole toolchain: ABC conversion, MIDI
+compilation/checking, LilyPond/PDF sheet music, audio rendering (sfizz or
+fluidsynth), SheetSage2 transcription, and the chained pipeline. The format
+it reads and writes is RSN 1.0 — see `docs/spec/01-overview-and-index.md`
+(index) or `docs/RSN-1.0-spec.md` (whole spec in one file). This manual
+covers only operating the binary; per-subcommand behaviour details are in
+the thin guides `docs/rsn2midi.md`, `docs/abc2rsn.md` and `docs/rsn2ly.md`.
+
+> There is no `--version` flag: `rsn --version` is an unknown subcommand
+> (usage printed, exit 2). `rsn --help`, `rsn -h`, `rsn help`, and
+> `rsn <subcommand> --help` all print the same usage text (to stderr) and
+> exit 0.
+
+## Build and locate the binary
+
+```bash
+cd ~/Projects/reson8-engine-rs
+cargo build --release            # the binary uses only the Rust standard library
+export RSN="$PWD/target/release/rsn"
+"$RSN" --help
+```
+
+Every example below writes `$RSN` for that path. In the studio repo the
+same convention is used (`RSN=~/Projects/reson8-engine-rs/target/release/rsn`).
+
+## Usage (verbatim from --help)
+
+```
+rsn - RSN tools
+
+USAGE:
+  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]
+  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]
+  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]
+  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]
+  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]
+  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]
+  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]
+```
+
+Valued flags also accept the `--flag=value` form everywhere they accept
+`--flag value`. Output path flags are `-o` / `--output`.
+
+## Exit codes
+
+Verified against the binary (no other codes are produced):
+
+| Code | Meaning | Examples |
+| --- | --- | --- |
+| 0 | Success (including `--help`) | a conversion/check/render that wrote its output; `--check` on a valid file |
+| 1 | Content or external-tool failure | RSN validation errors (`<file>:<line>:<col> error RSN-E…` on stderr); warnings use the same `RSN-W…` format and do not fail the run; `lilypond` not on PATH for `pdf`; LilyPond or audio renderer subprocess failed; renderer binary (`sfizz_render`/`fluidsynth`) not on PATH; `abc` found no tunes (or none with the `--tune` number); transcribe/pipeline preflight failures (missing SheetSage2 checkout/runner, Python, or audio file — reported as a numbered list); pipeline stage failure; refusing to overwrite a differing existing file without `--force` |
+| 2 | Usage or I/O error | no subcommand; unknown subcommand (including `--version`); missing input or missing `--slug`; a flag missing its value; an invalid choice for `--paper` / `--impl` / `--stem-names`; `--soundfont` not supplied to `rsn audio` (no soundfont is bundled); incompatible flag combinations (see `audio`); input/output file could not be read or written |
+
+Two parser quirks worth knowing: `midi` and `abc` take the first positional
+argument as the input and do not reject unknown `--flags` (such a flag is
+treated as a positional, so it usually ends in an exit-2 file-not-found);
+`ly`, `pdf` and `audio` reject unrecognized dash-flags and extra
+positionals with exit 2.
+
+## `rsn midi` — RSN to MIDI, and the checker
+
+```bash
+$RSN midi song.rsn                      # writes song.mid next to the input
+$RSN midi song.rsn -o out.mid
+$RSN midi song.rsn --check              # validate only; writes nothing
+$RSN midi song.rsn --realize-chords     # plus a strummed Chords part per ch: part
+```
+
+- Output is a type-1 Standard MIDI File (960 PPQ). On success it prints
+  `Wrote <path>: <notes> notes, <bars> bars played (<written> written), <s> s`;
+  `--check` instead prints `<input>: valid; …` and exits 0 without writing.
+- `--realize-chords` is off by default (output is then unchanged). When on,
+  each part that has `ch:` lines gains a `<part>-chords` part playing one
+  strummed chord per `ch:` segment — this is a CLI option, not RSN notation
+  (spec tab 14). Unknown chord symbols keep their `W203` warning and emit
+  no notes. `rsn audio` accepts the same flag; `rsn pipeline` does not
+  pass it (see `pipeline` below).
+- Lyrics, chord symbols (without `--realize-chords`), figured bass,
+  ornaments and grace notes are parsed and checked but not played as
+  themselves. See `docs/rsn2midi.md` and spec tab 14 for what is played.
+
+## `rsn abc` — ABC to RSN
+
+```bash
+$RSN abc tune.abc                       # writes tune.rsn
+$RSN abc tunes.abc                      # several tunes: tunes-1.rsn, tunes-2.rsn … (by X: number)
+$RSN abc tunes.abc --tune 3             # only X:3
+$RSN abc tune.abc --midi                # also tune.mid, through the midi compiler
+$RSN abc tune.abc --stdout              # print the RSN to stdout, write no file
+$RSN abc tune.abc -o out.rsn            # output base name (multi-tune: out-<X>.rsn)
+```
+
+- Warnings print to stderr in `RSN-W…` form. If `--midi` conversion of a
+  written RSN fails, the RSN stays written, the error is printed, and the
+  command exits 1. With `--stdout`, `--midi` has no effect.
+- Exit 1 also when no tunes are found, or none with the `--tune` number
+  (`<input>: no tunes found with X:<n>`). Exit 2 when the input cannot be
+  read or an output cannot be written.
+- Converted RSN is a starting point: in the studio workflow the ABC is
+  archived immutable and all later edits happen in the RSN.
+
+## `rsn ly` — RSN to LilyPond
+
+```bash
+$RSN ly song.rsn                        # writes song.ly next to the input
+$RSN ly song.rsn -o out.ly --paper a5
+```
+
+- `--paper` accepts `a4` (default), `a5` and `letter` as shown in `--help`;
+  the code also accepts `screen`, which falls back to A4 with a warning
+  (`screen paper preset is not a print size; using A4`). Any other value
+  exits 2.
+- Emission is from the written representation (repeats/voltas as written,
+  ornaments/grace notes as notation marks, not MIDI subdivisions). Tab and
+  drum staves are deferred: a warning (`tab/drums notation deferred`) and
+  either a pitched-staff fallback or omission for `of=` alternates.
+- No external tool is needed. Exit 1 on RSN validation errors, 2 on
+  usage/I/O errors. See `docs/rsn2ly.md`.
+
+## `rsn pdf` — RSN to PDF (and PNG)
+
+```bash
+$RSN pdf song.rsn                       # writes song.pdf next to the input
+$RSN pdf song.rsn -o out.pdf --png --paper letter
+```
+
+- Renders through the `lilypond` binary on PATH (checked first, before
+  conversion). `--paper` takes the same values as `ly` (default `a4`;
+  `screen` also accepted, with the A4 fallback warning).
+- `--png` additionally runs LilyPond with `--png`, writing PNG page(s)
+  next to the PDF (`<stem>.png`, `<stem>-page1.png`, … as LilyPond names
+  them).
+- Missing LilyPond is a clean error, exit 1: `lilypond not found on PATH;
+  install LilyPond … or use rsn ly to write the .ly file without it` — in
+  that case fall back to `rsn ly`. A LilyPond failure also exits 1 and
+  prints the tail of LilyPond's output.
+
+## `rsn audio` — render WAV, optionally per-part/per-staff stems
+
+```bash
+$RSN audio song.rsn -o mix.wav --soundfont fonts/piano.sf2
+$RSN audio song.rsn --stems-dir stems --soundfont font.sfz
+$RSN audio song.rsn --stems-dir stems --by-staff --soundfont font.sfz
+$RSN audio song.rsn --stems-dir stems --soundfont font.sf2 --soundfont-for bass=other.sf2 --realize-chords
+```
+
+- `--soundfont <file.sfz|file.sf2>` is **required** and has no default
+  (nothing is bundled); omitting it exits 2 and reports which renderer
+  binaries are on PATH. A nonexistent soundfont file also exits 2.
+- `--impl sfizz|fluidsynth` picks the renderer; otherwise it is inferred
+  from the extension: `.sfz` → `sfizz_render` (falling back to `sfizz`) on
+  PATH, `.sf2` → `fluidsynth` on PATH. A missing renderer binary exits 1;
+  a soundfont whose renderer cannot be inferred exits 2 (pass `--impl`).
+  The default output without `-o` is `<input-stem>.wav`.
+- `--realize-chords` behaves as for `midi`.
+- Stems: with `--stems-dir DIR` the command renders one WAV per part
+  instead of a mix (`--by-staff`: one per staff), and prints a manifest on
+  stdout, one tab-separated line per stem:
+  `stem<TAB><name><TAB>notes=<n><TAB>wav=<path><TAB>bytes=<n>`.
+  `--stem-names auto|part-id` controls naming (`auto` is the default;
+  under `--by-staff` auto names are `<part-id>-<staff-suffix>.wav`).
+  Repeated `--soundfont-for PART=PATH` overrides the soundfont for one
+  part (both staves under `--by-staff`); an unknown part exits 2, naming
+  it, before anything is rendered.
+- Incompatible combinations exit 2: `-o` with `--stems-dir`;
+  `--soundfont-for` without `--stems-dir`; `--stem-names part-id` with
+  `--by-staff`.
+
+## `rsn transcribe` — SheetSage2 audio to ABC, installed in the song layout
+
+```bash
+$RSN transcribe song.wav --slug my-song
+$RSN transcribe song.wav --slug my-song --max-seconds 60 --threads 4 --force
+```
+
+- `--slug SLUG` is required (missing: exit 2, `--slug is required`).
+- Defaults: `--out-root` is `~/Projects/reson8-studio/songs`; the
+  SheetSage2 checkout is `--sheetsage2 PATH`, else `$RSN_SHEETSAGE2`, else
+  `~/Projects/sheetsage2-cpu`; the interpreter used to run SheetSage2's
+  runner script is `--python PATH`, else `$RSN_PYTHON`, else `python3`.
+  (That interpreter is only for the external SheetSage2 model; `rsn`
+  itself is the Rust binary.) `--max-seconds N`, `--device cpu|cuda` and
+  `--threads N` are forwarded to the model only when supplied.
+- Layout created under `<out-root>/<slug>/`: `abc/<slug>.abc` (the model's
+  ABC output, the frozen original), and `transcribe/` with the model's
+  other outputs (`melody.mid`, `structure.lab`, token files when present).
+  The model runs into a staging dir `<slug>/.transcribe-tmp/`, removed on
+  success and kept (path reported) on failure.
+- Preflight: a missing audio file, SheetSage2 directory/runner, or Python
+  interpreter is reported as a numbered list on stderr, exit 1.
+- Overwrite guard: an existing `<slug>.abc` that differs is never
+  overwritten — exit 1, `already exists, refusing to overwrite original
+  (use --force to replace)`. A byte-identical existing file is kept with a
+  note. `--force` replaces differing files.
+
+## `rsn pipeline` — transcribe to finished renders in one pass
+
+```bash
+$RSN pipeline song.wav --slug my-song --soundfont fonts/piano.sf2
+$RSN pipeline song.wav --slug my-song --skip-pdf --skip-audio   # abc + rsn + midi only
+```
+
+Takes all `transcribe` flags (same defaults and overwrite guard), plus:
+
+- `--skip-pdf` / `--skip-audio` skip those stages. The PDF stage is also
+  skipped (with a warning, not a failure) when `lilypond` is not on PATH,
+  and the audio stage is skipped (warning) when no `--soundfont` is given.
+- `--soundfont PATH`, repeated `--soundfont-for PART=PATH`, `--impl
+  sfizz|fluidsynth` and `--by-staff` configure the audio stage, which
+  renders per-part stems into `<slug>/audio/` exactly as
+  `rsn audio --stems-dir` would.
+- Stages print as `[1/5] transcribe`, `[2/5] abc -> rsn`, `[3/5] midi`,
+  `[4/5] pdf`, `[5/5] audio`. Any stage failure stops the run, exits 1
+  naming the stage (`rsn pipeline: stage <n> (<name>) failed: …`), and
+  leaves already-written outputs in place, so re-runs resume. A successful
+  run ends with a tab-separated summary (`slug`, `abc`, `rsn`, `midi`, and
+  `pdf`/`audio` when present).
+- Layout under `<out-root>/<slug>/`: `abc/<slug>.abc`, `transcribe/…`,
+  `rsn/<slug>.rsn` + `rsn/<slug>.mid`, `pdf/<slug>.pdf` (unless skipped),
+  `audio/` stems (unless skipped).
+- Neither the pipeline MIDI stage nor its audio stage passes
+  `--realize-chords` (the flag does not exist on `pipeline`): re-render by
+  hand with `rsn midi … --realize-chords` / `rsn audio … --realize-chords`
+  when you want the realized Chords parts.
+
+## Not in the binary
+
+- `renumber` (renumbering bar groups in an RSN file) is **not yet ported**:
+  there is no such subcommand (trying one is an exit-2 unknown subcommand).
+  To add or remove bars, edit whole groups in every voice by hand and
+  re-run `rsn midi <file> --check`.
+- There is no `humanize` subcommand or token. The only timing spread is
+  the fixed 30 ms strum stagger (spec tab 14).
+- There is no intermediate-format conversion subcommand: the `.rsn` file is
+  the editable source, and the subcommands above render from it directly.
+- MusicXML output is not yet written.
+
+## Environment paths on this machine
+
+The binary searches nothing for soundfonts: pass explicit paths. External
+tools are found on `PATH`. Verified on this machine:
+
+| Thing | Path / how it is found |
+| --- | --- |
+| SFZ sample libraries | `~/.local/share/sfz-libraries/` (e.g. `SpanishClassicalGuitar/SpanishClassicalGuitar-20190618.sfz`, `Shinyguitar-fixed/Programs/acoustic.sfz`, Salamander piano) — pass the `.sfz` file to `--soundfont` / `--soundfont-for` |
+| System GM soundfont | `/usr/share/soundfonts/FluidR3_GM.sf2` (also `FluidR3_GS.sf2`) for `--soundfont … --impl fluidsynth` |
+| `lilypond` | on `PATH` (`/usr/bin/lilypond` here); required by `pdf` only |
+| `sfizz_render`, `fluidsynth` | on `PATH`; required by `audio` according to `--impl`/extension |
+| `ffmpeg` | on `PATH`; not used by `rsn` itself — used to mix stems (below) |
+| SheetSage2 checkout | default `~/Projects/sheetsage2-cpu` (contains its `run_transcribe.py` runner); override with `--sheetsage2` or `$RSN_SHEETSAGE2` |
+| SheetSage2 interpreter | `--python`, else `$RSN_PYTHON`, else `python3` |
+| Studio song layout | default `--out-root` `~/Projects/reson8-studio/songs`; see that repo's `README.md` |
+
+## Worked example: one song, end to end
+
+In the studio repo (`~/Projects/reson8-studio`), with the source WAV at
+`songs/<slug>/transcribe/<slug>.wav` (downloaded there with `yt-dlp`; see
+the studio README Workflow):
+
+```bash
+export RSN=~/Projects/reson8-engine-rs/target/release/rsn
+
+# 1. Transcribe once; archive the ABC immutable. (--force only to replace)
+$RSN transcribe songs/<slug>/transcribe/<slug>.wav --slug <slug>
+
+# 2. Convert the archived ABC to the editable RSN, then validate.
+$RSN abc songs/<slug>/abc/<slug>.abc -o songs/<slug>/rsn/<slug>.rsn
+$RSN midi songs/<slug>/rsn/<slug>.rsn --check
+
+# 3. Edit the .rsn by ear; after every edit batch re-check, re-render, listen:
+$RSN midi songs/<slug>/rsn/<slug>.rsn --check
+
+# 4. Sheet music (PDF + PNG pages) and MIDI with realized chords:
+$RSN pdf songs/<slug>/rsn/<slug>.rsn -o songs/<slug>/pdf/<slug>.pdf --png
+$RSN midi songs/<slug>/rsn/<slug>.rsn -o songs/<slug>/midi/<slug>.mid --realize-chords
+
+# 5. Per-staff stems, then mix them with ffmpeg amix:
+$RSN audio songs/<slug>/rsn/<slug>.rsn --stems-dir songs/<slug>/audio/stems \
+  --by-staff --realize-chords \
+  --soundfont ~/.local/share/sfz-libraries/SpanishClassicalGuitar/SpanishClassicalGuitar-20190618.sfz
+ffmpeg -i songs/<slug>/audio/stems/<stem-a>.wav -i songs/<slug>/audio/stems/<stem-b>.wav \
+  -filter_complex "[0:a][1:a]amix=inputs=2:normalize=0[aout]" -map "[aout]" \
+  songs/<slug>/audio/<slug>.wav
+```
+
+Or the straight first pass in one command (steps 1–2 plus midi/pdf/stems;
+add `--skip-pdf` / `--skip-audio` / `--soundfont-for` as needed):
+
+```bash
+$RSN pipeline songs/<slug>/transcribe/<slug>.wav --slug <slug> \
+  --soundfont /usr/share/soundfonts/FluidR3_GM.sf2
+```
+
+### Smoke test on the Twinkle example
+
+```bash
+$RSN midi examples/1-twinkle.rsn --check
+# 1-twinkle.rsn: valid; 14 notes, 4 bars played (4 written), 9.6 s   (exit 0)
+$RSN midi examples/1-twinkle.rsn -o /tmp/tw.mid
+$RSN abc examples/abc/basic.abc --stdout | head
+$RSN pdf examples/1-twinkle.rsn -o /tmp/tw.pdf --png                # needs lilypond
+$RSN audio examples/1-twinkle.rsn --stems-dir /tmp/stems \
+  --soundfont /usr/share/soundfonts/FluidR3_GM.sf2                  # needs fluidsynth
+```
+
+## Troubleshooting
+
+| Symptom | Exit | Fix |
+| --- | --- | --- |
+| `lilypond not found on PATH; install LilyPond … or use rsn ly …` | 1 | Install LilyPond and put it on `PATH`, or use `rsn ly` to write the `.ly` file and render it elsewhere. In `pipeline` this only skips the PDF stage. |
+| `rsn audio: --soundfont … is required to render audio (no default soundfont is bundled)` | 2 | Pass `--soundfont <file.sfz|file.sf2>` (see Environment paths). `pipeline` instead skips its audio stage with a warning. |
+| `rsn audio: sfizz_render not found on PATH …` / `fluidsynth not found on PATH …` | 1 | Install the renderer for your soundfont type, or pass `--impl` naming the installed one. |
+| `cannot infer a renderer for soundfont …; pass --impl …` | 2 | The extension is neither `.sfz` nor `.sf2` (and no usable `--impl` was given): pass `--impl sfizz` or `--impl fluidsynth`. |
+| Transcribe/pipeline prints `cannot run SheetSage2 transcription:` + a numbered list | 1 | Fix each numbered item: point `--sheetsage2`/`$RSN_SHEETSAGE2` at a SheetSage2 checkout (default `~/Projects/sheetsage2-cpu`), `--python`/`$RSN_PYTHON` at a Python interpreter, and pass an existing audio file. |
+| `… already exists, refusing to overwrite original (use --force to replace)` | 1 | The existing ABC/RSN differs from the new one. Keep it (byte-identical files are kept automatically), move it aside, or re-run with `--force` to replace deliberately. |
+| `<file>:<line>:<col> error RSN-E…: …` | 1 | A validation error: fix that spot in the `.rsn` and re-run `rsn midi <file> --check`. Codes are listed in spec tab 11. |
+| SheetSage2 ABC export failed on off-grid notes (`transcribe` stops, staging dir `.transcribe-tmp/` kept) | 1 | Salvage procedure: see “Salvage caveat” in `~/Projects/reson8-studio/docs/rsn-format.md` — regenerate the ABC from the retained model output dropping the off-grid note(s), reinsert them by hand, back up as `<slug>.salvaged.bak`, install as `abc/<slug>.abc`, and re-run only the conversion/edit/render stages (do not re-run transcribe). Confirm any heuristic/off-grid relabel by ear. |
+| `rsn: unknown subcommand "…"` | 2 | Only `midi`, `abc`, `ly`, `pdf`, `audio`, `transcribe`, `pipeline` (plus help) exist. There is no `--version` and no `renumber` yet. |

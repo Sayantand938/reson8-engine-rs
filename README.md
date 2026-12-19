@@ -2,11 +2,11 @@
 
 The binary remains named `rsn` (`target/release/rsn`); only the repository folder/project title changed.
 
-A Rust implementation of RSN 1.0. It began as a port of the Python RSN tools (`rsn2midi.py`, `abc2rsn.py`, `rsn2ly.py`, `rsn2pdf.py`); the Python implementation is now retired and archived as the git bundle `archive/rsn-python-legacy.bundle` (HEAD `fe95b69`), and this Rust repo is the home of RSN — spec documents now in `docs/`, examples in `examples/`, fixtures in `tests/fixtures/`.
+A Rust implementation of RSN 1.0. It began as a port of the retired Python RSN tools; the Python implementation is now retired and archived as the git bundle `archive/rsn-python-legacy.bundle` (HEAD `fe95b69`), and this Rust repo is the home of RSN — spec documents now in `docs/`, examples in `examples/`, fixtures in `tests/fixtures/`.
 The port target is **byte-identical output**: for every committed
 example `.rsn`, `rsn midi` produces a `.mid` byte-for-byte equal to the
 committed file, and `rsn abc` produces RSN text byte-for-byte equal to
-Python `abc2rsn.py` (all committed ABC examples, ABC fixtures and the
+the retired Python ABC converter (all committed ABC examples, ABC fixtures and the
 13 reson8 originals). See `PARITY.md` for the measured per-file status.
 
 ## What RSN is
@@ -28,11 +28,11 @@ The compiler plays pitch, rhythm, ties, chords, voices, parts, dynamics, articul
 
 ### Sheet music (LilyPond)
 
-`rsn ly` writes LilyPond sheet music from the written representation (repeats/voltas as written, ornaments and grace notes as notation marks, not MIDI-realised subdivisions); `rsn pdf` renders it with the `lilypond` binary (a clean error if LilyPond is absent). Tab and drum staves are deferred: they fall back to a pitched staff (or are omitted when they are an `of=` alternate notation) with a `tab/drums notation deferred` warning. Swing/feel and strum direction are performance-only and become text marks; velocity/timing colour is omitted. See `docs/rsn2ly.md` for the full construct list and decisions.
+`rsn ly` writes LilyPond sheet music from the written representation (repeats/voltas as written, ornaments and grace notes as notation marks, not MIDI-realised subdivisions); `rsn pdf` renders it with the `lilypond` binary (a clean error if LilyPond is absent). Tab and drum staves are deferred: they fall back to a pitched staff (or are omitted when they are an `of=` alternate notation) with a `tab/drums notation deferred` warning. Swing/feel and strum direction are performance-only and become text marks; velocity/timing colour is omitted. See `docs/rsn2ly.md` for emitted form and decisions, and `docs/usage-manual.md` for flags and exit codes.
 
 ## Reading the spec
 
-Start with `docs/spec/01-overview-and-index.md`. Its index says which sections a task needs, so a person or an AI agent can load only those. Section numbers match file names: "see 04" means `docs/spec/04-rhythm.md`. For writing simple files, `15-quick-reference.md` alone is enough. The whole specification in one file is `docs/RSN-1.0-spec.md`; compiler, converter and sheet-music guides are `docs/rsn2midi.md`, `docs/abc2rsn.md` and `docs/rsn2ly.md` respectively.
+Start with `docs/spec/01-overview-and-index.md`. Its index says which sections a task needs, so a person or an AI agent can load only those. Section numbers match file names: "see 04" means `docs/spec/04-rhythm.md`. For writing simple files, `15-quick-reference.md` alone is enough. The whole specification in one file is `docs/RSN-1.0-spec.md`; operator manual is `docs/usage-manual.md`; the thin per-subcommand guides are `docs/rsn2midi.md`, `docs/abc2rsn.md` and `docs/rsn2ly.md`.
 
 | File | Covers |
 | --- | --- |
@@ -68,12 +68,13 @@ Give the model `docs/RSN-cheatsheet-for-AI.md` (also at the repo root as `RSN-ch
 | `docs/RSN-cheatsheet-for-AI.md` | One-file cheat sheet for AI models: rules, every token, templates, condensed grammar, common mistakes, self-check |
 | `docs/RSN-1.0-spec.md` | The whole specification in one file |
 | `docs/spec/` | The same specification split into 17 self-contained sections |
-| `docs/rsn2midi.md` | Compiler guide: what is played, performance defaults, tests |
-| `docs/rsn2ly.md` | Sheet-music guide: emitted form, supported/deferred constructs, decisions |
-| `docs/abc2rsn.md` | ABC converter guide: mapping table, rhythm rules, limits, verification |
+| `docs/usage-manual.md` | Operator manual for the `rsn` binary: build, every subcommand and flag, exit codes, worked examples, troubleshooting |
+| `docs/rsn2midi.md` | Thin `rsn midi` guide: flags, what is played, `--realize-chords`, exit codes |
+| `docs/rsn2ly.md` | Thin `rsn ly`/`rsn pdf` guide: flags, emitted form, deferred constructs, exit codes |
+| `docs/abc2rsn.md` | Thin `rsn abc` guide: flags, output naming, `--midi`/`--stdout`, exit codes |
 | `archive/rsn-python-legacy.bundle` | Archived Python implementation history (see below) |
 
-The former Python quick start (`pip install .`, then `rsn2midi` / `abc2rsn` / `rsn2ly` / `rsn2pdf` on your path, or `python rsn2midi.py ...`) is retired with the Python repo; its sources, tests and `RSN-1.0.zip` are preserved in the git bundle under `archive/` and the Rust commands above replace them (`cargo build`, then `rsn midi|abc|ly|pdf|audio ...`).
+The former Python quick start (installing the Python package and putting its commands on PATH) is retired with the Python repo; its sources, tests and `RSN-1.0.zip` are preserved in the git bundle under `archive/` and the Rust commands above replace them (`cargo build`, then `rsn midi|abc|ly|pdf|audio ...`).
 No external crates: the binary uses only the Rust standard library
 (hand-rolled argument parsing, a small exact-rational `Fraction` type,
 and hand-written parsers in place of Python `re`).
@@ -82,15 +83,15 @@ and hand-written parsers in place of Python `re`).
 
 | Command | Status | Notes |
 | --- | --- | --- |
-| `rsn midi <in.rsn> [-o out.mid] [--check] [--realize-chords]` | **implemented** | RSN → SMF (type 1, 960 PPQ), port of `rsn2midi.py`; `--realize-chords` adds a strummed guitar-like part per `.ch` source part (off by default, output byte-identical) |
-| `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, port of `abc2rsn.py`; byte-identical on all golden corpora |
-| `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, port of `rsn2ly.py`; byte-identical on all golden corpora |
+| `rsn midi <in.rsn> [-o out.mid] [--check] [--realize-chords]` | **implemented** | RSN → SMF (type 1, 960 PPQ), Rust port of the retired Python compiler; `--realize-chords` adds a strummed guitar-like part per `.ch` source part (off by default, output byte-identical) |
+| `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, Rust port of the retired Python ABC converter; byte-identical on all golden corpora |
+| `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, Rust port of the retired Python LilyPond emitter; byte-identical on all golden corpora |
 | `rsn pdf <in.rsn> [-o out.pdf] [--png] [--paper a4\|a5\|letter]` | **implemented** | renders `.ly` to a temp dir, then shells to `lilypond` on PATH (clean error if missing); `--png` passes through |
 | `rsn audio <in.rsn> [-o out.wav] [--soundfont file.sfz\|file.sf2] [--impl sfizz\|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then `sfizz_render` (`.sfz`) or `fluidsynth -F` (`.sf2`); no default soundfont bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
 | `rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [`--device cpu\|cuda`] [--threads N] [--force]` | **implemented** | runs external SheetSage2 (`run_transcribe.py`) into a staging dir, installs `abc/<slug>.abc` + `transcribe/` artifacts; refuses to overwrite a differing abc (see below) |
 | `rsn pipeline <audio> --slug SLUG [transcribe flags] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz\|fluidsynth] [--by-staff]` | **implemented** | transcribe → abc→rsn → midi → pdf → audio stems as 5 numbered stages; resumable, `--force` replaces differing outputs |
 
-Exit codes for `midi` match the Python tool: `0` success, `1` RSN error
+Exit codes for `midi`: `0` success, `1` RSN error
 (`<file>:<line>:<col> error RSN-<code>: <message>` on stderr), `2` IO error.
 Warnings use the same `RSN-W…` format.
 
@@ -191,7 +192,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 - `src/model.rs` — score IR: `PitchTok` (letter/octave/alteration/cents,
   drum name, tab string/fret/tech), `Item`/`Cmd`/`Grace` syntax tree,
   `Part`, `Staff`, `GBar`, `NoteEv`, `BarOut`/`BarRecord`,
-  `VState`/`SState`, plus the constant tables also in `_rsn_common.py`
+  `VState`/`SState`, plus the constant tables also in a shared Python module
   (GM programs/drums, key/mode fifths, dynamics, timing constants).
 - `src/parse.rs` — small parsers (`key_alts`, `parse_time`, `parse_tempo`,
   `parse_feel`, `swing_map`), source loading (comments, frontmatter,
@@ -225,7 +226,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 
 ## Port status (per Python feature)
 
-| Feature (`rsn2midi.py`) | Status |
+| Feature (`midi`) | Status |
 | --- | --- |
 | Lexer/parser, frontmatter, includes, directives | done |
 | Validation errors (codes + file:line:col positions) | done (see deviations in PARITY.md) |
@@ -243,9 +244,9 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 | Tablature (tunings, capo, h/p/slide linking, bends), percussion (GM kit, custom `kit`) | done |
 | Sustain/soft pedal CC64/CC67, ottava, transposition, articulations, slurs | done |
 | Lyrics / chord symbols / figured bass | parsed & checked, not performed (as in Python); chord symbols are performed only with `--realize-chords` (`rsn midi`/`rsn audio`, see below) |
-| `abc2rsn.py` (ABC → RSN) | done — byte-identical on examples, fixtures, reson8 originals |
-| `rsn2ly.py` (RSN → LilyPond) | done — byte-identical `.ly` on 18 examples + 13 reson8 |
-| `rsn2pdf.py` (RSN → PDF via LilyPond) | done — twinkle + 13 reson8 render via `rsn pdf` |
+| `rsn abc` (ABC → RSN) | done — byte-identical on examples, fixtures, reson8 originals |
+| `rsn ly` (RSN → LilyPond) | done — byte-identical `.ly` on 18 examples + 13 reson8 |
+| `rsn pdf` (RSN → PDF via LilyPond) | done — twinkle + 13 reson8 render via `rsn pdf` |
 | Audio rendering (sfizz/fluidsynth) | done (no Python oracle) — `rsn audio --soundfont …`, plus per-part/per-staff stems via `--stems-dir` |
 | Transcribe + pipeline (SheetSage2 → abc/rsn/midi/pdf/audio) | done (no Python oracle) — `rsn transcribe` / `rsn pipeline`; stub-based tests in `tests/transcribe_pipeline.rs` (no real model) |
 
