@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        # Audio tests self-skip when fluidsynth / a GM soundfont are
+        # absent, and pdf tests handle a missing lilypond, so a plain
+        # runner is enough. RSN_CONFIG="" isolates tests from any
+        # machine-global audio config.
+        run: cargo test --locked
+        env:
+          RSN_CONFIG: ""

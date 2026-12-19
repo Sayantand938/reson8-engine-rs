@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to the Reson8 Engine (`rsn`) are documented here.
+Release binaries are published by CI on GitHub Releases when a version
+tag is pushed; the notes there are generated from the commit history
+since the previous tag.
+
+## [0.1.0] - 2026-12-19
+
+First tagged release of the Rust `rsn` binary.
+
+### Added
+
+- Layered audio rendering configuration: reusable instrument profiles
+  in a global config (`~/.config/reson8/config.toml`, selected with
+  `--config` / `$RSN_CONFIG`) mapping parts to an engine
+  (`sfizz`/`fluidsynth`) and soundfont path, with `[defaults]` and
+  per-part `[gains]`.
+- Per-song audio overrides in the RSN header:
+  `audio.<part>.soundfont`, `.impl`, `.instrument`, `.gain`.
+- `rsn audio` / `rsn pipeline` flags `--impl-for PART=ENGINE`,
+  `--gain-for PART=GAIN`, and `--config FILE`.
+- In-engine stem mixing with `--mix-out FILE`: rendered 16-bit PCM
+  stems are summed in Rust (longest-stem length, per-part gains,
+  peak-safe scaling instead of clipping) — no external ffmpeg step.
+- `rsn renumber` subcommand (ported from the retired Python tools).
+
+### Changed
+
+- `rsn audio` no longer requires `--soundfont` on the command line when
+  a config file or RSN header layer supplies the font.
+
+### Notes
+
+- The binary is dependency-light by design: it shells out to
+  `sfizz_render`/`fluidsynth` for audio, `lilypond` for PDF, and
+  SheetSage2 (via `--python`) for transcription.
