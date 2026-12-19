@@ -110,6 +110,10 @@ pub struct Converter{
  slots:HashMap<String,BTreeMap<F,bool>>,
  pub stats_notes:usize, pub stats_tracks:usize, pub stats_bars_played:usize, pub stats_bars_written:usize, pub stats_seconds:f64,
 }
+#[derive(Clone,Debug)]
+pub struct StemInfo{ pub part_id:String, pub staff_id:Option<String>, pub name:String, pub notes:usize }
+#[derive(Clone,Copy,PartialEq,Debug)]
+pub enum StemMode{ All, ByPart, ByStaff }
 impl Converter{
  pub fn new(path:&str)->Res<Converter>{ Self::from_path(path) }
  pub fn from_path(path:&str)->Res<Converter>{
@@ -154,11 +158,19 @@ impl Converter{
  pub fn part_idx(&self,id:&str)->Option<usize>{ self.parts.iter().position(|p|p.id==id) }
  pub fn staff_idx(&self,id:&str)->Option<usize>{ self.staves.iter().position(|s|s.id==id) }
  pub fn convert(&mut self)->Res<Vec<u8>>{
+   self.prepare_all()?;
+   self.build()
+ }
+ pub fn convert_stems(&mut self, by_staff:bool)->Res<Vec<(StemInfo,Vec<u8>)>>{
+   self.prepare_all()?;
+   self.build_stems(if by_staff{StemMode::ByStaff}else{StemMode::ByPart})
+ }
+ fn prepare_all(&mut self)->Res<()>{
    self.parse_structure()?;
    if self.bars.is_empty(){ return self.fail("E301","the file contains no music",Src::at(&self.path.clone(),1)); }
    self.prepare_structure()?;
    self.render()?;
-   self.build()
+   Ok(())
  }
  // ---- pass1
  pub fn parse_structure(&mut self)->Res<()>{
@@ -1172,6 +1184,10 @@ pub fn bend_cents(&mut self,name:&str,prefix:&str,src:&Src)->i128{
    Ok(())
  }
 pub fn build(&mut self)->Res<Vec<u8>>{
+   let mut v=self.build_stems(StemMode::All)?;
+   Ok(v.remove(0).1)
+ }
+pub fn build_stems(&mut self, mode:StemMode)->Res<Vec<(StemInfo,Vec<u8>)>>{
    let order=self.play_order();
    // channel assignment for parts (python in build after dynamics; do here, same result)
    {
@@ -1309,21 +1325,33 @@ pub fn build(&mut self)->Res<Vec<u8>>{
      for tt in times{ let val=(round_half_even_f64(fnv.eval(tt)) as i128).clamp(1,127); ccs.push((tt,pi,11,val)); }
    }
    let tick=|t:F|->i128{ (t*F::int(4*PPQ)).round_half_even() };
-   let mut tracks:Vec<Vec<(i128,i128,Vec<u8>)>>=vec![];
    let mut ev0:Vec<(i128,i128,Vec<u8>)>=vec![(0,0,meta(0x03,self.title.clone().unwrap_or_else(||"RSN".to_string()).as_bytes()))];
    for (t,q) in &tempos{ let us=((60000000.0/q).round() as i128).min(0xFFFFFF); ev0.push((tick(*t),1,meta(0x51,&[(us>>16)as u8,(us>>8)as u8,us as u8]))); }
    for (t,(num,den)) in &sigs{ if den&(den-1)==0&&*num<=255&&*den<=128{ let dd=((*den as f64).log2()) as u8; ev0.push((tick(*t),1,meta(0x58,&[*num as u8,dd,24,8]))); } }
-   tracks.push(ev0);
-   for p in self.parts.clone(){
-     let pi=p_idx_of(&self.parts,&p); let ch=p.channel;
-     let mut ev:Vec<(i128,i128,Vec<u8>)>=vec![(0,-2,meta(0x03,p.name.as_bytes()))];
+   // Stem units: All/ByPart = one track per part; ByStaff = one track per (part, staff).
+   let mut units:Vec<(usize,Option<String>)>=vec![];
+   for p in &self.parts{
+     let pi=p_idx_of(&self.parts,p);
+     if mode==StemMode::ByStaff{
+       if p.staff_ids.is_empty(){ units.push((pi,None)); }
+       for sid in &p.staff_ids{ units.push((pi,Some(sid.clone()))); }
+     } else { units.push((pi,None)); }
+   }
+   let mut unit_tracks:Vec<Vec<(i128,i128,Vec<u8>)>>=vec![];
+   let mut infos:Vec<StemInfo>=vec![];
+   for (pi,staff_id) in &units{
+     let pi=*pi;
+     let p=&self.parts[pi]; let ch=p.channel;
+     let track_name=match staff_id{ None=>p.name.clone(), Some(sid)=>format!("{}/{}",p.name,sid) };
+     let mut ev:Vec<(i128,i128,Vec<u8>)>=vec![(0,-2,meta(0x03,track_name.as_bytes()))];
      if ch!=9{ ev.push((0,-1,vec![0xC0|(ch as u8),p.program as u8])); }
-     let mut pn:Vec<&NoteEv>=merged.iter().filter(|n|n.part_idx==Some(pi)).collect(); pn.sort_by(|a,b|a.start.cmp(&b.start).then(a.midi.cmp(&b.midi)));
+     let in_unit=|n:&NoteEv| n.part_idx==Some(pi) && staff_id.as_ref().map_or(true,|sid| &n.staff==sid);
+     let mut pn:Vec<&NoteEv>=merged.iter().filter(|n|in_unit(n)).collect(); pn.sort_by(|a,b|a.start.cmp(&b.start).then(a.midi.cmp(&b.midi)));
+     let stem_notes=pn.len();
      if ch!=9&&pn.iter().any(|n|n.cents!=0||!n.bend_env.is_empty()){ ev.push((0,-1,vec![0xB0|(ch as u8),101,0])); ev.push((0,-1,vec![0xB0|(ch as u8),100,1])); ev.push((0,-1,vec![0xB0|(ch as u8),6,2])); }
-     let mut last_by_pitch:HashMap<i128,usize>=HashMap::new(); let mut spans:Vec<(i128,i128,&NoteEv)>=vec![];
-     // need mutable offs: collect (on,off,note) then adjust prev off
-     let mut spans_mut:Vec<(i128,i128,i128)>=vec![]; // on,off,merged index via pn order? use pointer index into pn
-     let mut pn_idx:Vec<usize>=merged.iter().enumerate().filter(|(_,n)|n.part_idx==Some(pi)).map(|(i,_)|i).collect();
+     let mut last_by_pitch:HashMap<i128,usize>=HashMap::new();
+     let mut spans_mut:Vec<(i128,i128,i128)>=vec![];
+     let mut pn_idx:Vec<usize>=merged.iter().enumerate().filter(|(_,n)|in_unit(n)).map(|(i,_)|i).collect();
      pn_idx.sort_by(|&a,&b|merged[a].start.cmp(&merged[b].start).then(merged[a].midi.cmp(&merged[b].midi)));
      for &mi in &pn_idx{
        let n=&merged[mi]; let on=tick(n.start); let mut off=tick(n.sound_end); if off<on+1{off=on+1;}
@@ -1342,15 +1370,22 @@ pub fn build(&mut self)->Res<Vec<u8>>{
        ev.push((*off,0,vec![0x80|(ch as u8),n.midi as u8,0]));
      }
      for (t,pi2,cc,val) in &ccs{ if *pi2==pi{ ev.push((tick(*t),1,vec![0xB0|(ch as u8),*cc as u8,*val as u8])); } }
-     tracks.push(ev);
-     let _=(pn,spans);
+     unit_tracks.push(ev);
+     infos.push(StemInfo{part_id:p.id.clone(),staff_id:staff_id.clone(),name:track_name,notes:stem_notes});
    }
-   self.stats_notes=merged.len(); self.stats_tracks=tracks.len(); self.stats_bars_played=order.len(); self.stats_bars_written=self.bars.len();
+   self.stats_notes=merged.len(); self.stats_tracks=unit_tracks.len()+1; self.stats_bars_played=order.len(); self.stats_bars_written=self.bars.len();
    let mut secs=0.0f64; let mut last_t=F::zero(); let mut q=120.0f64;
    let mut sorted_tempos=tempos.clone(); sorted_tempos.sort_by(|a,b|a.0.cmp(&b.0));
    for (t,qq) in sorted_tempos{ secs+=(t-last_t).to_f64()*4.0*60.0/q; last_t=t; q=qq; }
    secs+=(end_time-last_t).to_f64()*4.0*60.0/q; self.stats_seconds=secs;
-   Ok(write_smf(&tracks))
+   if mode==StemMode::All{
+     let mut tracks=vec![ev0]; tracks.extend(unit_tracks);
+     let info=StemInfo{part_id:String::new(),staff_id:None,name:String::new(),notes:self.stats_notes};
+     return Ok(vec![(info,write_smf(&tracks))]);
+   }
+   let mut out:Vec<(StemInfo,Vec<u8>)>=vec![];
+   for (info,ev) in infos.into_iter().zip(unit_tracks.into_iter()){ out.push((info,write_smf(&[ev0.clone(),ev]))); }
+   Ok(out)
  }
 }
 pub fn p_idx_of(parts:&[Part],p:&Part)->usize{ parts.iter().position(|x|x.id==p.id).unwrap_or(0) }
