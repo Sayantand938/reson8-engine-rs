@@ -161,7 +161,7 @@ pub fn parse_feel(vals:&[String],src:&Src)->Res<Feel>{
  if !(1..=128).contains(&n){ return Err(RSNError::new("E303",&format!("unknown feel {:?}",vals[0]),&src.file,src.line,src.col)); }
  let mut ratio=F::new(2,1);
  if vals.len()>1{ let parts:Vec<&str>=vals[1].split(':').collect(); if parts.len()!=2||!parts.iter().all(|p|!p.is_empty()&&p.chars().all(|c|c.is_ascii_digit())){ return Err(RSNError::new("E303",&format!("bad swing ratio {:?}",vals[1]),&src.file,src.line,src.col)); }
-   let a:i128=parts[0].parse().unwrap(); let b:i128=parts[1].parse().unwrap(); if a==0||b==0{ return Err(RSNError::new("E303",&format!("bad swing ratio {:?}",vals[1]),&src.file,src.line,src.col)); } ratio=F::new(a,b); }
+   let a:i128=parts[0].parse().map_err(|_|RSNError::new("E303",&format!("bad swing ratio {:?}",vals[1]),&src.file,src.line,src.col))?; let b:i128=parts[1].parse().map_err(|_|RSNError::new("E303",&format!("bad swing ratio {:?}",vals[1]),&src.file,src.line,src.col))?; if a==0||b==0{ return Err(RSNError::new("E303",&format!("bad swing ratio {:?}",vals[1]),&src.file,src.line,src.col)); } ratio=F::new(a,b); }
  Ok(Some((F::new(1,n),ratio)))
 }
 pub fn parse_fraction_str(v:&str,src:&Src)->Res<F>{
@@ -270,19 +270,19 @@ pub fn load_source_text(path:&str,text_in:Option<String>,stack:&[String])->Res<(
 }
 
 // ---- barlines ----
-pub fn read_barline(s:&[char],i:usize)->(String,usize){
+pub fn read_barline(s:&[char],i:usize)->Option<(String,usize)>{
  let starts=|p:&str,j:usize|{ let pc:Vec<char>=p.chars().collect(); j+pc.len()<=s.len()&&s[j..j+pc.len()]==pc[..] };
- if starts(":|:",i){ return (":|:".to_string(),i+3); }
+ if starts(":|:",i){ return Some((":|:".to_string(),i+3)); }
  if starts(":|",i){ let j=i+2;
-   if j<s.len()&&s[j]=='x'{ let mut k=j+1; while k<s.len()&&s[k].is_ascii_digit(){k+=1;} if k>j+1{ return (format!(":|x{}",s[j+1..k].iter().collect::<String>()),k); } }
+   if j<s.len()&&s[j]=='x'{ let mut k=j+1; while k<s.len()&&s[k].is_ascii_digit(){k+=1;} if k>j+1{ return Some((format!(":|x{}",s[j+1..k].iter().collect::<String>()),k)); } }
    let mut k=j; while k<s.len()&&(s[k].is_ascii_digit()||s[k]==','){k+=1;}
    // BAR_VOLTA = (\d+(?:,\d+)*)(?=\s|$)
-   if k>j{ let tok:String=s[j..k].iter().collect(); if valid_volta(&tok){ return (format!(":|{}",tok),k); } }
-   return (":|".to_string(),j);
+   if k>j{ let tok:String=s[j..k].iter().collect(); if valid_volta(&tok){ return Some((format!(":|{}",tok),k)); } }
+   return Some((":|".to_string(),j));
  }
- if starts("|:",i){ return ("|:".to_string(),i+2); }
- for base in ["||","|]","|"]{ if starts(base,i){ let j=i+base.len(); let mut k=j; while k<s.len()&&(s[k].is_ascii_digit()||s[k]==','){k+=1;} if k>j{ let tok:String=s[j..k].iter().collect(); if valid_volta(&tok){ return (format!("{}{}",base,tok),k); } } return (base.to_string(),j); } }
- panic!("read_barline")
+ if starts("|:",i){ return Some(("|:".to_string(),i+2)); }
+ for base in ["||","|]","|"]{ if starts(base,i){ let j=i+base.len(); let mut k=j; while k<s.len()&&(s[k].is_ascii_digit()||s[k]==','){k+=1;} if k>j{ let tok:String=s[j..k].iter().collect(); if valid_volta(&tok){ return Some((format!("{}{}",base,tok),k)); } } return Some((base.to_string(),j)); } }
+ None
 }
 fn valid_volta(tok:&str)->bool{ tok.split(',').all(|p|!p.is_empty()&&p.chars().all(|c|c.is_ascii_digit())) }
 pub fn combine_barlines(a:&str,b:&str,src:&Src)->Res<String>{
@@ -298,7 +298,7 @@ pub fn split_bars(body:&str,src:&Src,col0:i128,text_mode:bool)->Res<(Vec<String>
  while i<n{ let c=s[i];
   if c=='"'{ let mut j=i+1; while j<n&&s[j]!='"'{ j+=if s[j]=='\\'{2}else{1}; } i=j+1; continue; }
   if depth==0&&(c=='|'||(c==':'&&i+1<n&&s[i+1]=='|' )){
-    let (tok,j)=read_barline(&s,i);
+    let (tok,j)=match read_barline(&s,i){ Some(v)=>v, None=>return Err(RSNError::new("E301","expected a bar line",&src.file,src.line,col0+i as i128)) };
     if let Some(cur_i)=cur{ let seg:String=s[cur_i..i].iter().collect(); if !seg.trim().is_empty()||text_mode{ bars.push((seg,col0+cur_i as i128)); barlines.push(tok); } else { let last=barlines.len()-1; let combined=combine_barlines(&barlines[last].clone(),&tok,&Src::new(&src.file,src.line,col0+i as i128))?; barlines[last]=combined; } }
     else { barlines.push(tok); }
     i=j; cur=Some(j); continue;

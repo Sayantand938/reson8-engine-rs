@@ -5,6 +5,17 @@ Release binaries are published by CI on GitHub Releases when a version
 tag is pushed; the notes there are generated from the commit history
 since the previous tag.
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+
+- Malformed input now fails with coded errors instead of panicking:
+  chord symbols that realize to no pitches are RSN-E303 in both
+  default and `midi.gchord` realization, swing-ratio and tab-fret
+  integer overflows are RSN-E303, and a missing barline is RSN-E301.
+  A robustness test suite covers these plus a malformed-input battery
+  across `midi`/`ly`/`abc`.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

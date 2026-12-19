@@ -713,7 +713,7 @@ pub fn render(&mut self)->Res<()>{
      let known:Vec<F>=rec.lengths.iter().filter_map(|(_,v)|*v).collect();
      let fallback=known.iter().copied().max().unwrap_or(F::one());
      for (_,v) in &mut rec.lengths{ if v.is_none(){ *v=Some(fallback); } }
-     if !self.chords_map.is_empty(){ self.realize_chords_bar(&mut rec,g); }
+     if !self.chords_map.is_empty(){ self.realize_chords_bar(&mut rec,g)?; }
     self.records.push(rec);
    }
    for (src,closed) in self.slurs.clone(){ if !closed{ return self.fail("E305","slur is never closed in its voice",src); } }
@@ -745,7 +745,7 @@ pub fn render(&mut self)->Res<()>{
      self.chords_map.push((cand,pi));
    }
  }
- pub fn realize_chords_bar(&mut self,rec:&mut BarRecord,g:usize){
+ pub fn realize_chords_bar(&mut self,rec:&mut BarRecord,g:usize)->Res<()>{
    let gb=self.bars[g].clone();
    let map=self.chords_map.clone();
    for (chords_sid,src_pi) in &map{
@@ -769,7 +769,7 @@ pub fn render(&mut self)->Res<()>{
      let vid=format!("{}#v1",chords_sid);
      let ms=ms_to_share(30,rec.tempo);
      if let Some(pattern)=self.gchord.clone(){
-       self.realize_chords_pattern(rec,chords_sid,&vid,&segments,&pattern,&sym_src,bar_len,ms);
+       self.realize_chords_pattern(rec,chords_sid,&vid,&segments,&pattern,&sym_src,bar_len,ms)?;
        continue;
      }
      for seg in &segments{
@@ -777,7 +777,7 @@ pub fn render(&mut self)->Res<()>{
        if seg.dur<=F::zero(){ continue; }
        let Some(pitches)=crate::chords::realize_symbol(tok) else { continue; };
        let n=pitches.len();
-       if n==0{ continue; }
+       if n==0{ return Err(RSNError::new("E303",&format!("chord symbol {:?} realizes to no pitches",tok),&sym_src.file,sym_src.line,sym_src.col)); }
        let mut step=F::zero();
        if n>1{ let cap=(seg.dur/F::new(2,1))/F::int((n-1) as i128); step=if ms<cap{ms}else{cap}; }
        for (hp,pitch) in pitches.iter().enumerate(){
@@ -791,18 +791,19 @@ pub fn render(&mut self)->Res<()>{
        }
      }
    }
+   Ok(())
  }
- pub fn realize_chords_pattern(&mut self,rec:&mut BarRecord,chords_sid:&str,vid:&str,segments:&[crate::chords::ChordSeg],pattern:&str,sym_src:&Src,bar_len:F,ms:F){
+ pub fn realize_chords_pattern(&mut self,rec:&mut BarRecord,chords_sid:&str,vid:&str,segments:&[crate::chords::ChordSeg],pattern:&str,sym_src:&Src,bar_len:F,ms:F)->Res<()>{
    // midi.gchord: one char per eighth note, restarting at each barline
    // and cycling if the bar is longer than the pattern. b = bass+chord,
    // c = chord (no bass pitch), f = bass only, z = rest. The sounding
    // chord at each step is the segment covering that eighth. Each
    // stroke rings until the next stroke or its segment end.
    let pat:Vec<char>=pattern.chars().collect();
-   if pat.is_empty(){ return; }
+   if pat.is_empty(){ return Ok(()); }
    let eighth=F::new(1,8);
    let n_steps=bar_len.floor_div(eighth);
-   if n_steps<=0{ return; }
+   if n_steps<=0{ return Ok(()); }
    let mut strokes:Vec<(F,Vec<i128>,F)>=vec![];
    for i in 0..n_steps{
      let ch=pat[(i as usize)%pat.len()];
@@ -811,7 +812,7 @@ pub fn render(&mut self)->Res<()>{
      let Some(seg)=segments.iter().find(|s|pos>=s.start&&pos<s.start+s.dur) else { continue; };
      let Some(tok)=&seg.token else { continue; };
      let Some(pitches)=crate::chords::realize_symbol(tok) else { continue; };
-     if pitches.is_empty(){ continue; }
+     if pitches.is_empty(){ return Err(RSNError::new("E303",&format!("chord symbol {:?} realizes to no pitches",tok),&sym_src.file,sym_src.line,sym_src.col)); }
      let chosen:Vec<i128>=match ch{
        'b'=>pitches.clone(),
        'c'=>pitches[1..].to_vec(),
@@ -839,7 +840,9 @@ pub fn render(&mut self)->Res<()>{
        if let Some(out)=rec.outs.iter_mut().find(|(s,_)|s.as_str()==chords_sid).map(|(_,o)|o){ out.notes.push(nidx); }
      }
    }
- }pub fn carried(&self)->CarryState{
+   Ok(())
+ }
+pub fn carried(&self)->CarryState{
    let mut voices=HashMap::new();
    for (i,vid) in self.vstate_ids.iter().enumerate(){ let vs=&self.vstates[i]; voices.insert(vid.clone(),(vs.last_notes.clone(),vs.slurs.clone(),vs.phrases.clone())); }
    let mut staves=HashMap::new();

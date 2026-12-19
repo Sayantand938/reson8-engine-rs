@@ -205,13 +205,30 @@ fn gchord_invalid_pattern_is_e303() {
     assert!(text.contains("RSN-E303") && text.contains("midi.gchord"), "error: {}", text);
 }
 #[test]
-fn gchord_degenerate_and_single_pitch_chords_do_not_panic() {
-    // Cno1no3no5 realizes to an empty pitch list; Cno3no5 to a single
-    // pitch. Neither may panic, and neither sounds under f/c strokes
-    // that exclude the (only) bass pitch.
+fn gchord_degenerate_chord_is_e303_not_panic() {
+    // Cno1no3no5 realizes to an empty pitch list: a coded RSN-E303
+    // error naming the symbol, in both pattern and default realization.
     let dir = tmpdir("gdegen");
     let src = dir.join("d.rsn");
     std::fs::write(&src, "rsn 1.0\n---\nmidi.gchord: fczzzz\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | Cno1no3no5 Cno3no5 |]\nvocal: | c4 c4 c4 |]\n").unwrap();
+    let mut conv = Converter::from_path(src.to_str().unwrap()).unwrap();
+    conv.set_realize_chords(true);
+    let err = match conv.convert_stems(false) { Ok(_) => panic!("degenerate chord must error"), Err(e) => e };
+    let text = err.format();
+    assert!(text.contains("RSN-E303") && text.contains("Cno1no3no5"), "error: {}", text);
+    // CLI: exit 1 with the coded error, never a panic (101).
+    let o = Command::new(bin()).args(["midi", src.to_str().unwrap(), "--check", "--realize-chords"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("RSN-E303"));
+}
+
+#[test]
+fn gchord_single_pitch_c_stroke_is_silent_not_error() {
+    // Cno3no5 = one pitch; a c stroke (chord without bass) leaves
+    // nothing to play: silence for that stroke, no error, no panic.
+    let dir = tmpdir("gsingle");
+    let src = dir.join("s.rsn");
+    std::fs::write(&src, "rsn 1.0\n---\nmidi.gchord: czzzzz\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | Cno3no5 |]\nvocal: | c4 c4 c4 |]\n").unwrap();
     let mut conv = Converter::from_path(src.to_str().unwrap()).unwrap();
     conv.set_realize_chords(true);
     let stems = conv.convert_stems(false).unwrap();
@@ -221,7 +238,6 @@ fn gchord_degenerate_and_single_pitch_chords_do_not_panic() {
         .sum();
     assert_eq!(chords_notes, 0);
 }
-
 #[test]
 fn gchord_none_restores_default_realization() {
     assert_eq!(gchord_stem_notes("gnone", "rsn 1.0\n---\nmidi.gchord: none\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | C |]\nvocal: | c4 c4 c4 |]\n"), 3);

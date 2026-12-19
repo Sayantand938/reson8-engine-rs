@@ -214,7 +214,7 @@ pub fn realize_symbol(sym: &str) -> Option<Vec<i128>> {
         'G' => 7,
         'A' => 9,
         'B' => 11,
-        _ => unreachable!(),
+        _ => return None,
     };
     let mut idx = 1usize;
     let mut pc: i128 = letter_pc;

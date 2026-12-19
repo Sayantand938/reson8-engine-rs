@@ -193,13 +193,20 @@ fn run_pdf(args: &[String]) -> i32 {
         return 2;
     }
     let pdf_path = format!("{}.pdf", out_prefix);
-    let run = |extra: &[&str]| -> std::process::Output {
+    let run = |extra: &[&str]| -> Option<std::process::Output> {
         let mut cmd = std::process::Command::new(&lilypond);
         for a in extra { cmd.arg(a); }
         cmd.arg("-o").arg(&out_prefix).arg(&ly_path);
-        cmd.output().expect("failed to spawn lilypond")
+        cmd.output().ok()
     };
-    let proc = run(&[]);
+    let proc = match run(&[]) {
+        Some(p) => p,
+        None => {
+            let _ = std::fs::remove_dir_all(&td);
+            eprintln!("lilypond failed to spawn for {}: {}", input, lilypond.display());
+            return 1;
+        }
+    };
     let code = proc.status.code().unwrap_or(-1);
     if code != 0 || !std::path::Path::new(&pdf_path).is_file() {
         let tail = tail_lines(&combined_output(&proc), 30);
@@ -211,7 +218,14 @@ fn run_pdf(args: &[String]) -> i32 {
         return 1;
     }
     if png {
-        let proc2 = run(&["--png"]);
+        let proc2 = match run(&["--png"]) {
+            Some(p) => p,
+            None => {
+                let _ = std::fs::remove_dir_all(&td);
+                eprintln!("lilypond failed to spawn for {}: {}", input, lilypond.display());
+                return 1;
+            }
+        };
         let code2 = proc2.status.code().unwrap_or(-1);
         if code2 != 0 {
             let tail = tail_lines(&combined_output(&proc2), 30);
@@ -1111,7 +1125,7 @@ fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpt
                     "--impl-for" => impl_for_raw.push(v),
                     "--gain-for" => gain_for_raw.push(v),
                     "--mix-out" => mix_out = Some(v),
-                    _ => unreachable!(),
+                    _ => { eprintln!("rsn {}: error: unrecognized arguments: {:?}", cmd, s); return Err(2); }
                 }
             }
             s if s.starts_with('-') && s.len() > 1 => {

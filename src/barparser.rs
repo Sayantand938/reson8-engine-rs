@@ -103,7 +103,7 @@ impl BarParser{
    let mut tech_str="".to_string();
    if k<self.t.len()&&"hp/".contains(self.t[k]){ tech_str=self.t[k].to_string(); k+=1; }
    self.i=k;
-   let fret=if fret_str=="x"{None}else{Some(fret_str.parse().unwrap())};
+   let fret=if fret_str=="x"{None}else{Some(fret_str.parse().map_err(|_|self.err("E303","expected string.fret, for example 6.3"))?)};
    let mut it=Item::new("note",col); it.pitch=Some(PitchTok::tab(string,fret,&tech_str,col)); Ok(it)
  }
  pub fn count(els:&[Element])->i128{ els.iter().map(|e|if let Element::Item(it)=e{it.size}else{0}).sum() }
