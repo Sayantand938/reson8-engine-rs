@@ -621,7 +621,7 @@ pub fn render(&mut self)->Res<()>{
    self.records=vec![]; self.g_key=vec![0;7]; self.g_time=TimeSig::Sig(4,4); self.g_tempo=120.0; self.g_transpose=0; self.feel=None;
    self.slurs=vec![]; self.tabs=HashMap::new(); self.grace_at=None; self.arena=vec![];
    let mut carry:HashMap<i128,Option<CarryState>>=HashMap::new();
-   for b in &self.bars{ if b.before!=b.index as i128-1{ carry.insert(b.index as i128,None); } }
+   for b in &self.bars{ if b.before!=b.index as i128-1{ carry.insert(b.before,None); } }
    let nbars=self.bars.len();
    let mut repeated_total=0usize;
    for g in 0..nbars{
@@ -685,7 +685,7 @@ pub fn render(&mut self)->Res<()>{
        let rec_len:Option<F>=if used.is_empty(){ l_cached } else { max_used };
        rec.lengths.push((sid.clone(),rec_len));
        self.settle(sidx)?;
-       if let Some(ss)=self.sstate.get_mut(sid){ ss.tied.retain(|_,(_,end)| rl_is(rec_len,*end)); ss.tied_midi.retain(|_,end| rl_is(rec_len,*end)); }
+       if let Some(ss)=self.sstate.get_mut(sid){ let rl=rec_len; ss.tied.retain(|_,(_,end)| rl_is(rl,*end)); for v in ss.tied.values_mut(){ v.1=F::zero(); } ss.tied_midi.retain(|_,end| rl_is(rl,*end)); for v in ss.tied_midi.values_mut(){ *v=F::zero(); } }
      }
      if self.staves.len()>1&&!inline_times.is_empty(){
        let sigvals:HashSet<String>=bar_sigs.values().map(|s|s.fmt_sig()).collect();
