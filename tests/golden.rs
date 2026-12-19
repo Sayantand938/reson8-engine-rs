@@ -75,12 +75,20 @@ fn smoke_midi_and_stubs() {
     // --check
     let s = Command::new(bin).args(["midi"]).arg(&src).arg("--check").output().unwrap();
     assert!(s.status.success());
-    // abc is implemented (see tests/abc_golden.rs); remaining stubs error
-    for sub in ["pdf", "audio"] {
-        let s = Command::new(bin).arg(sub).arg("x").output().unwrap();
-        assert!(!s.status.success(), "{} stub should fail", sub);
-        assert!(String::from_utf8_lossy(&s.stderr).contains("not yet ported"), "{} stub message", sub);
+    // abc (tests/abc_golden.rs) and ly (tests/ly_golden.rs) are implemented.
+    // pdf renders via lilypond when present, else a clean 'not found' error.
+    let pdfout = tmp.join("t.pdf");
+    let s = Command::new(bin).args(["pdf"]).arg(&src).arg("-o").arg(&pdfout).output().unwrap();
+    if s.status.success() {
+        let meta = std::fs::metadata(&pdfout).unwrap();
+        assert!(meta.len() > 10000, "pdf too small: {}", meta.len());
+    } else {
+        assert!(String::from_utf8_lossy(&s.stderr).contains("lilypond not found"), "pdf missing-lilypond error: {}", String::from_utf8_lossy(&s.stderr));
     }
+    // audio without --soundfont fails naming the missing flag
+    let s = Command::new(bin).args(["audio"]).arg(&src).output().unwrap();
+    assert!(!s.status.success(), "audio without --soundfont should fail");
+    assert!(String::from_utf8_lossy(&s.stderr).contains("--soundfont"), "audio error should name --soundfont: {}", String::from_utf8_lossy(&s.stderr));
     // invalid input: exit 1 with RSN-E301
     let bad = tmp.join("bad.rsn");
     std::fs::write(&bad, "rsn 1.0\nkey C time 4/4\n| z9 |\n").unwrap();

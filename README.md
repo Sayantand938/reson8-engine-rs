@@ -18,8 +18,8 @@ and hand-written parsers in place of Python `re`).
 | `rsn midi <in.rsn> [-o out.mid] [--check]` | **implemented** | RSN → SMF (type 1, 960 PPQ), port of `rsn2midi.py` |
 | `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, port of `abc2rsn.py`; byte-identical on all golden corpora |
 | `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, port of `rsn2ly.py`; byte-identical on all golden corpora |
-| `rsn pdf <in.rsn> [-o out.pdf]` | stub | structured to render `.ly` then shell to `lilypond`; blocked on `ly` |
-| `rsn audio <in.rsn> [-o out.wav] [--impl sfizz\|fluidsynth]` | stub | structured to render `.mid` then shell to sfizz/fluidsynth |
+| `rsn pdf <in.rsn> [-o out.pdf] [--png] [--paper a4\|a5\|letter]` | **implemented** | renders `.ly` to a temp dir, then shells to `lilypond` on PATH (clean error if missing); `--png` passes through |
+| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.sfz\|file.sf2] [--impl sfizz\|fluidsynth]` | **implemented** | renders `.mid` to a temp dir, then `sfizz_render` (`.sfz`) or `fluidsynth -F` (`.sf2`); no default soundfont bundled |
 
 Exit codes for `midi` match the Python tool: `0` success, `1` RSN error
 (`<file>:<line>:<col> error RSN-<code>: <message>` on stderr), `2` IO error.
@@ -63,9 +63,8 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
   (accidentals/ties/slurs/hairpins resolution via a mark arena, lyrics,
   overlays), repeat/volta fixing, play-order links, and tune assembly
   with the same output naming/dedup rules as Python.
-- `src/main.rs` — CLI: `midi` and `abc` implemented; `ly`/`pdf`/`audio` stubs
-  (the `pdf`/`audio` arms already structure the intended external
-  `lilypond` / `sfizz`/`fluidsynth` `Command` calls).
+- `src/main.rs` — CLI: `midi`, `abc`, `ly`, `pdf` (via `lilypond`) and
+  `audio` (via `sfizz_render`/`fluidsynth`) all implemented.
 
 ## Port status (per Python feature)
 
@@ -89,7 +88,8 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 | Lyrics / chord symbols / figured bass | parsed & checked, not performed (as in Python) |
 | `abc2rsn.py` (ABC → RSN) | done — byte-identical on examples, fixtures, reson8 originals |
 | `rsn2ly.py` (RSN → LilyPond) | done — byte-identical `.ly` on 18 examples + 13 reson8 |
-| `rsn2pdf.py`, audio rendering | stub (blocked on `ly` / on rendering) |
+| `rsn2pdf.py` (RSN → PDF via LilyPond) | done — twinkle + 13 reson8 render via `rsn pdf` |
+| Audio rendering (sfizz/fluidsynth) | done (no Python oracle) — `rsn audio --soundfont …` |
 
 ## Build & test
 
@@ -112,8 +112,7 @@ checkout is not next to this crate it skips gracefully; point
 
 ## Roadmap
 
-1. Port `rsn2ly.py` behind `rsn ly`; wire `rsn pdf` to `lilypond`.
-2. Audio: render MIDI then invoke sfizz/fluidsynth from `rsn audio`.
+1. (done) `rsn ly` / `rsn pdf` / `rsn audio` ported and wired.
 3. Port the Python test suites (231 tests) as Rust integration tests.
 
 ## License

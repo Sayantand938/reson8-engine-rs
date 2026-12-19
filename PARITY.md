@@ -51,6 +51,26 @@ originals; stderr (incl. `tab/drums notation deferred: ...` warnings)
 identical on all 31. Repeated runs are byte-identical (determinism
 checked in `tests/ly_golden.rs`).**
 
+## PDF and audio rendering
+
+Method (manual verification, 2026-12-19): `rsn pdf` on twinkle + the 13
+reson8 RSN files (Python `abc2rsn.py` output), asserting exit 0, PDF
+exists and >10KB, page counts from `pdfinfo` where available.
+**Result: 14/14 rendered, sizes 65KB–478KB, pages 1–7, no failures.**
+`--png` passes through to `lilypond --png` (verified on twinkle).
+Missing `lilypond` gives a clean error naming the install remedy
+(exit 1). The golden harness (`tests/ly_golden.rs`, `tests/golden.rs`)
+covers the twinkle render and the missing-lilypond/audio-flag errors.
+
+Audio has no Python oracle. `rsn audio` renders MIDI to a temp file and
+invokes `sfizz_render --sfz/--midi/--wav` (found at `/usr/bin/sfizz_render`)
+or `fluidsynth -ni -F` (found at `/usr/bin/fluidsynth`), selected by
+`--impl` or by the `--soundfont` extension. A soundfont is required
+(none is bundled). Verified end-to-end on twinkle with a crafted minimal
+`.sfz` (sine sample) and with the system `/usr/share/soundfonts/FluidR3_GM.sf2`:
+both produced non-silent WAVs. Missing binary / missing `--soundfont`
+error out (exit 1 / 2).
+
 ## Extra differential checks (not committed goldens)
 
 - ABC fixtures → Python `abc2rsn.py` → both converters: broken-rhythm,
@@ -123,6 +143,6 @@ values exercised by the corpora match.
 
 ## Not yet ported
 
-`pdf`, `audio` subcommands are stubs that exit 1
+`pdf` and `audio` subcommands are implemented (see LilyPond/PDF/Audio below)
 with `not yet ported`. See README roadmap. The `abc` subcommand is
 implemented (see the ABC section above).

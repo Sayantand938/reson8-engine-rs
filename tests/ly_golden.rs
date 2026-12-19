@@ -164,3 +164,32 @@ fn ly_feature_cases() {
         if let Some(f) = &first { assert_eq!(*f, bytes, "run {} differs", k); } else { first = Some(bytes); }
     }
 }
+
+#[test]
+fn pdf_renders_twinkle() {
+    // Skip when lilypond is not on PATH.
+    let pathvar = std::env::var_os("PATH").unwrap_or_default();
+    let have_lily = std::env::split_paths(&pathvar).any(|d| d.join("lilypond").is_file());
+    if !have_lily { eprintln!("SKIP: lilypond not on PATH"); return; }
+    let Some(dir) = examples_dir() else { eprintln!("SKIP: oracle examples dir not found"); return; };
+    let tmp = tmpdir("pdf");
+    let out = tmp.join("1-twinkle.pdf");
+    let o = Command::new(bin()).arg("pdf").arg(dir.join("1-twinkle.rsn")).arg("-o").arg(&out).output().unwrap();
+    assert!(o.status.success(), "rsn pdf failed: {}", String::from_utf8_lossy(&o.stderr));
+    let bytes = std::fs::read(&out).unwrap();
+    assert!(bytes.len() > 10000, "pdf too small: {} bytes", bytes.len());
+    assert!(bytes.starts_with(b"%PDF-"), "not a PDF");
+    // Page count via pdfinfo when available.
+    let have_pdfinfo = std::env::split_paths(&pathvar).any(|d| d.join("pdfinfo").is_file());
+    if have_pdfinfo {
+        let o = Command::new("pdfinfo").arg(&out).output().unwrap();
+        let text = String::from_utf8_lossy(&o.stdout).to_string();
+        let pages: i64 = text.lines()
+            .find(|l| l.starts_with("Pages:"))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        assert!(pages >= 1, "pdfinfo pages: {}", pages);
+        eprintln!("pdf twinkle: {} bytes, {} page(s) (pdfinfo)", bytes.len(), pages);
+    }
+}

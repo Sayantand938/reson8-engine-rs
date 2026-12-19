@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf]              (not yet ported)\n  rsn audio <input.rsn> [-o out.wav] [--impl sfizz|fluidsynth]  (not yet ported)\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth]\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None;
@@ -21,7 +21,6 @@ fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>){
  }
  (pos,out,check,impl_arg)
 }
-fn stub(cmd:&str)->i32{ eprintln!("rsn {}: not yet ported",cmd); 1 }
 fn main(){
  let args:Vec<String>=std::env::args().collect();
  if args.len()<2{ print_help(); exit(2); }
@@ -30,17 +29,8 @@ fn main(){
    "midi"=>{ exit(run_midi(&args[2..])); }
    "abc"=>{ exit(run_abc(&args[2..])); }
    "ly"=>{ exit(run_ly(&args[2..])); }
-   "pdf"=>{ let (pos,out,_,_)=parse_args(&args[2..]);
-     if pos.is_empty(){ eprintln!("rsn pdf: missing input"); exit(2); }
-     // Structure intended: render .ly (currently stub), then shell to lilypond:
-     //   let ly = <output .ly or temp>; Command::new("lilypond").arg("-o").arg(out).arg(ly)
-     // Until ly exists, report not yet ported (no lilypond invocation).
-     let _=out; exit(stub("pdf")); }
-   "audio"=>{ let (pos,out,_,impl_arg)=parse_args(&args[2..]);
-     if pos.is_empty(){ eprintln!("rsn audio: missing input"); exit(2); }
-     // Intended: render .mid (via midi), then shell to sfizz/fluidsynth:
-     //   Command::new(impl_arg.unwrap_or("fluidsynth"))...
-     let _=(out,impl_arg); exit(stub("audio")); }
+   "pdf"=>{ exit(run_pdf(&args[2..])); }
+   "audio"=>{ exit(run_audio(&args[2..])); }
    "-h"|"--help"|"help"=>{ print_help(); }
    _=>{ eprintln!("rsn: unknown subcommand {:?}",cmd); print_help(); exit(2); }
  }
@@ -93,6 +83,269 @@ fn run_ly(args:&[String])->i32{
    Ok(_)=>{ println!("Wrote {}",outpath); 0 }
    Err(e)=>{ eprintln!("{}: cannot write the LilyPond file: {}",outpath,strerror(&e)); 2 }
  }
+}
+fn which(prog: &str) -> Option<std::path::PathBuf> {
+    let pathvar = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&pathvar) {
+        let cand = dir.join(prog);
+        if is_executable_file(&cand) { return Some(cand); }
+    }
+    None
+}
+#[cfg(unix)]
+fn is_executable_file(p: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+}
+#[cfg(not(unix))]
+fn is_executable_file(p: &std::path::Path) -> bool {
+    std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+}
+
+fn make_temp_dir(prefix: &str) -> std::io::Result<std::path::PathBuf> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("{}-{}-{}", prefix, std::process::id(), nanos));
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn tail_lines(s: &str, n: usize) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let start = lines.len().saturating_sub(n);
+    lines[start..].join("\n")
+}
+
+fn combined_output(o: &std::process::Output) -> String {
+    let mut s = String::from_utf8_lossy(&o.stdout).to_string();
+    s.push_str(&String::from_utf8_lossy(&o.stderr));
+    s
+}
+
+fn run_pdf(args: &[String]) -> i32 {
+    let mut pos: Vec<String> = vec![];
+    let mut out: Option<String> = None;
+    let mut paper = "a4".to_string();
+    let mut png = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--output" => { i += 1; if i < args.len() { out = Some(args[i].clone()); } else { eprintln!("rsn pdf: argument -o/--output: expected one argument"); return 2; } }
+            "--paper" => { i += 1; if i < args.len() { paper = args[i].clone(); } else { eprintln!("rsn pdf: argument --paper: expected one argument"); return 2; } }
+            "--png" => { png = true; }
+            s if s.starts_with("--output=") => { out = Some(s["--output=".len()..].to_string()); }
+            s if s.starts_with("--paper=") => { paper = s["--paper=".len()..].to_string(); }
+            "-h" | "--help" => { print_help(); return 0; }
+            s if s.starts_with('-') && s.len() > 1 => { eprintln!("rsn pdf: error: unrecognized arguments: {}", s); return 2; }
+            s => pos.push(s.to_string()),
+        }
+        i += 1;
+    }
+    if pos.is_empty() { eprintln!("rsn pdf: missing input"); return 2; }
+    if pos.len() > 1 { eprintln!("rsn pdf: error: unrecognized arguments: {}", pos[1..].join(" ")); return 2; }
+    if !["a4", "a5", "letter", "screen"].contains(&paper.as_str()) {
+        eprintln!("rsn pdf: error: argument --paper: invalid choice: '{}' (choose from 'a4', 'a5', 'letter', 'screen')", paper);
+        return 2;
+    }
+    let input = pos[0].clone();
+    // Python checks for lilypond before converting (RuntimeError precedence).
+    let lilypond = match which("lilypond") {
+        Some(p) => p,
+        None => {
+            eprintln!("lilypond not found on PATH; install LilyPond (https://lilypond.org) to render PDFs, or use rsn ly to write the .ly file without it");
+            return 1;
+        }
+    };
+    let (ly_text, warnings) = match rsn::ly::convert(&input, &paper) {
+        Ok(v) => v,
+        Err(rsn::ly::LyError::Rsn(e)) => {
+            if e.code == "IO" { eprintln!("{}: {}", input, e.message); return 2; }
+            eprintln!("{}", e.format()); return 1;
+        }
+        Err(rsn::ly::LyError::BadPaper(m)) => { eprintln!("{}", m); return 2; }
+    };
+    for w in &warnings { eprintln!("{}", w); }
+    let output = out.unwrap_or_else(|| format!("{}.pdf", strip_ext(&input)));
+    let out_path = std::path::Path::new(&output);
+    let abs_out: std::path::PathBuf = if out_path.is_absolute() {
+        out_path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(out_path)
+    };
+    let out_prefix = strip_ext(&abs_out.to_string_lossy());
+    let stem = out_path.file_stem().map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "score".to_string());
+    let td = match make_temp_dir("rsn2pdf") {
+        Ok(d) => d,
+        Err(e) => { eprintln!("{}: {}", input, e); return 2; }
+    };
+    let ly_path = td.join(format!("{}.ly", stem));
+    if let Err(e) = std::fs::write(&ly_path, &ly_text) {
+        let _ = std::fs::remove_dir_all(&td);
+        eprintln!("{}: {}", input, e);
+        return 2;
+    }
+    let pdf_path = format!("{}.pdf", out_prefix);
+    let run = |extra: &[&str]| -> std::process::Output {
+        let mut cmd = std::process::Command::new(&lilypond);
+        for a in extra { cmd.arg(a); }
+        cmd.arg("-o").arg(&out_prefix).arg(&ly_path);
+        cmd.output().expect("failed to spawn lilypond")
+    };
+    let proc = run(&[]);
+    let code = proc.status.code().unwrap_or(-1);
+    if code != 0 || !std::path::Path::new(&pdf_path).is_file() {
+        let tail = tail_lines(&combined_output(&proc), 30);
+        if std::path::Path::new(&pdf_path).is_file() {
+            let _ = std::fs::remove_file(&pdf_path);
+        }
+        let _ = std::fs::remove_dir_all(&td);
+        eprintln!("lilypond failed for {} (exit {}):\n{}", input, code, tail);
+        return 1;
+    }
+    if png {
+        let proc2 = run(&["--png"]);
+        let code2 = proc2.status.code().unwrap_or(-1);
+        if code2 != 0 {
+            let tail = tail_lines(&combined_output(&proc2), 30);
+            let _ = std::fs::remove_dir_all(&td);
+            eprintln!("lilypond --png failed for {} (exit {}):\n{}", input, code2, tail);
+            return 1;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&td);
+    println!("Wrote {}", output);
+    0
+}
+
+fn run_audio(args: &[String]) -> i32 {
+    let mut pos: Vec<String> = vec![];
+    let mut out: Option<String> = None;
+    let mut impl_arg: Option<String> = None;
+    let mut soundfont: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--output" => { i += 1; if i < args.len() { out = Some(args[i].clone()); } else { eprintln!("rsn audio: argument -o/--output: expected one argument"); return 2; } }
+            "--impl" => { i += 1; if i < args.len() { impl_arg = Some(args[i].clone()); } }
+            "--soundfont" => { i += 1; if i < args.len() { soundfont = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --soundfont: expected one argument"); return 2; } }
+            s if s.starts_with("--output=") => { out = Some(s["--output=".len()..].to_string()); }
+            s if s.starts_with("--impl=") => { impl_arg = Some(s["--impl=".len()..].to_string()); }
+            s if s.starts_with("--soundfont=") => { soundfont = Some(s["--soundfont=".len()..].to_string()); }
+            "-h" | "--help" => { print_help(); return 0; }
+            s if s.starts_with('-') && s.len() > 1 => { eprintln!("rsn audio: error: unrecognized arguments: {}", s); return 2; }
+            s => pos.push(s.to_string()),
+        }
+        i += 1;
+    }
+    if pos.is_empty() { eprintln!("rsn audio: missing input"); return 2; }
+    if pos.len() > 1 { eprintln!("rsn audio: error: unrecognized arguments: {}", pos[1..].join(" ")); return 2; }
+    let input = pos[0].clone();
+    if let Some(im) = &impl_arg {
+        if im != "sfizz" && im != "fluidsynth" {
+            eprintln!("rsn audio: error: argument --impl: invalid choice: '{}' (choose from 'sfizz', 'fluidsynth')", im);
+            return 2;
+        }
+    }
+    let sf = match &soundfont {
+        Some(s) => s.clone(),
+        None => {
+            eprintln!("rsn audio: --soundfont <file.sfz|file.sf2> is required to render audio (no default soundfont is bundled); binaries on PATH: sfizz_render={}, fluidsynth={}",
+                which("sfizz_render").is_some(), which("fluidsynth").is_some());
+            return 2;
+        }
+    };
+    // Resolve renderer binary.
+    enum Rend { Sfizz(std::path::PathBuf), Fluid(std::path::PathBuf) }
+    let want_sfizz = match impl_arg.as_deref() {
+        Some("sfizz") => true,
+        Some("fluidsynth") => false,
+        _ => sf.to_lowercase().ends_with(".sfz"),
+    };
+    let rend = if want_sfizz {
+        match which("sfizz_render").or_else(|| which("sfizz")) {
+            Some(p) => Rend::Sfizz(p),
+            None => {
+                eprintln!("rsn audio: sfizz_render not found on PATH; install sfizz_render (or fluidsynth with an .sf2 soundfont) to render audio");
+                return 1;
+            }
+        }
+    } else if sf.to_lowercase().ends_with(".sf2") || impl_arg.as_deref() == Some("fluidsynth") {
+        match which("fluidsynth") {
+            Some(p) => Rend::Fluid(p),
+            None => {
+                eprintln!("rsn audio: fluidsynth not found on PATH; install fluidsynth to render audio");
+                return 1;
+            }
+        }
+    } else {
+        eprintln!("rsn audio: cannot infer a renderer for soundfont {:?}; pass --impl sfizz (for .sfz) or --impl fluidsynth (for .sf2)", sf);
+        return 2;
+    };
+    let rend_name = match &rend {
+        Rend::Sfizz(p) | Rend::Fluid(p) => p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+    };
+    if !std::path::Path::new(&sf).is_file() {
+        eprintln!("{}: No such file or directory", sf);
+        return 2;
+    }
+    // Render MIDI to a temp file.
+    let mut conv = match Converter::from_path(&input) {
+        Ok(c) => c,
+        Err(e) => {
+            if e.code == "IO" { eprintln!("{}: {}", input, e.message); return 2; }
+            eprintln!("{}", e.format()); return 1;
+        }
+    };
+    let data = match conv.convert() {
+        Ok(d) => d,
+        Err(e) => { eprintln!("{}", e.format()); return 1; }
+    };
+    for w in &conv.warnings.clone() { eprintln!("{}", w); }
+    let td = match make_temp_dir("rsnaudio") {
+        Ok(d) => d,
+        Err(e) => { eprintln!("{}: {}", input, e); return 2; }
+    };
+    let mid_path = td.join("score.mid");
+    if let Err(e) = std::fs::write(&mid_path, &data) {
+        let _ = std::fs::remove_dir_all(&td);
+        eprintln!("{}: {}", input, e);
+        return 2;
+    }
+    let outpath = out.unwrap_or_else(|| format!("{}.wav", strip_ext(&input)));
+    let proc = match &rend {
+        Rend::Sfizz(bin) => std::process::Command::new(bin)
+            .arg("--sfz").arg(&sf)
+            .arg("--midi").arg(&mid_path)
+            .arg("--wav").arg(&outpath)
+            .output(),
+        Rend::Fluid(bin) => std::process::Command::new(bin)
+            .arg("-ni")
+            .arg("-F").arg(&outpath)
+            .arg(&sf)
+            .arg(&mid_path)
+            .output(),
+    };
+    let _ = std::fs::remove_dir_all(&td);
+    match proc {
+        Ok(o) => {
+            let code = o.status.code().unwrap_or(-1);
+            if code != 0 || !std::path::Path::new(&outpath).is_file() {
+                let tail = tail_lines(&combined_output(&o), 30);
+                eprintln!("{} failed for {} (exit {}):\n{}", rend_name, input, code, tail);
+                return 1;
+            }
+            println!("Wrote {}", outpath);
+            0
+        }
+        Err(e) => {
+            eprintln!("rsn audio: {}: {}", rend_name, e);
+            1
+        }
+    }
 }
 fn run_abc(args:&[String])->i32{
  let mut pos:Vec<String>=vec![];
