@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--check]      (not yet ported)\n  rsn pdf <input.rsn> [-o out.pdf]              (not yet ported)\n  rsn audio <input.rsn> [-o out.wav] [--impl sfizz|fluidsynth]  (not yet ported)\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf]              (not yet ported)\n  rsn audio <input.rsn> [-o out.wav] [--impl sfizz|fluidsynth]  (not yet ported)\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None;
@@ -29,7 +29,7 @@ fn main(){
  match cmd{
    "midi"=>{ exit(run_midi(&args[2..])); }
    "abc"=>{ exit(run_abc(&args[2..])); }
-   "ly"=>{ let (pos,_,_,_)=parse_args(&args[2..]); if pos.is_empty(){ eprintln!("rsn ly: missing input"); exit(2);} exit(stub("ly")); }
+   "ly"=>{ exit(run_ly(&args[2..])); }
    "pdf"=>{ let (pos,out,_,_)=parse_args(&args[2..]);
      if pos.is_empty(){ eprintln!("rsn pdf: missing input"); exit(2); }
      // Structure intended: render .ly (currently stub), then shell to lilypond:
@@ -43,6 +43,55 @@ fn main(){
      let _=(out,impl_arg); exit(stub("audio")); }
    "-h"|"--help"|"help"=>{ print_help(); }
    _=>{ eprintln!("rsn: unknown subcommand {:?}",cmd); print_help(); exit(2); }
+ }
+}
+
+fn strerror(e:&std::io::Error)->String{
+ use std::io::ErrorKind;
+ match e.kind(){
+   ErrorKind::NotFound=>"No such file or directory".to_string(),
+   ErrorKind::PermissionDenied=>"Permission denied".to_string(),
+   ErrorKind::AlreadyExists=>"File exists".to_string(),
+   _=>e.to_string(),
+ }
+}
+fn run_ly(args:&[String])->i32{
+ let mut pos:Vec<String>=vec![];
+ let mut out:Option<String>=None;
+ let mut paper="a4".to_string();
+ let mut i=0;
+ while i<args.len(){
+   match args[i].as_str(){
+     "-o"|"--output"=>{ i+=1; if i<args.len(){ out=Some(args[i].clone()); } else { eprintln!("rsn ly: argument -o/--output: expected one argument"); return 2; } }
+     "--paper"=>{ i+=1; if i<args.len(){ paper=args[i].clone(); } else { eprintln!("rsn ly: argument --paper: expected one argument"); return 2; } }
+     s if s.starts_with("--output=")=>{ out=Some(s["--output=".len()..].to_string()); }
+     s if s.starts_with("--paper=")=>{ paper=s["--paper=".len()..].to_string(); }
+     "-h"|"--help"=>{ print_help(); return 0; }
+     s if s.starts_with('-') && s.len()>1 =>{ eprintln!("rsn ly: error: unrecognized arguments: {}", s); return 2; }
+     s=>pos.push(s.to_string()),
+   }
+   i+=1;
+ }
+ if pos.is_empty(){ eprintln!("rsn ly: missing input"); return 2; }
+ if pos.len()>1{ eprintln!("rsn ly: error: unrecognized arguments: {}", pos[1..].join(" ")); return 2; }
+ if !["a4","a5","letter","screen"].contains(&paper.as_str()){
+   eprintln!("rsn ly: error: argument --paper: invalid choice: '{}' (choose from 'a4', 'a5', 'letter', 'screen')", paper);
+   return 2;
+ }
+ let input=&pos[0];
+ let (ly_text,warnings)=match rsn::ly::convert(input,&paper){
+   Ok(v)=>v,
+   Err(rsn::ly::LyError::Rsn(e))=>{
+     if e.code=="IO"{ eprintln!("{}: {}",input,e.message); return 2; }
+     eprintln!("{}",e.format()); return 1;
+   }
+   Err(rsn::ly::LyError::BadPaper(m))=>{ eprintln!("{}",m); return 2; }
+ };
+ for w in &warnings{ eprintln!("{}",w); }
+ let outpath=out.unwrap_or_else(||format!("{}.ly",strip_ext(input)));
+ match std::fs::write(&outpath,&ly_text){
+   Ok(_)=>{ println!("Wrote {}",outpath); 0 }
+   Err(e)=>{ eprintln!("{}: cannot write the LilyPond file: {}",outpath,strerror(&e)); 2 }
  }
 }
 fn run_abc(args:&[String])->i32{

@@ -17,7 +17,7 @@ and hand-written parsers in place of Python `re`).
 | --- | --- | --- |
 | `rsn midi <in.rsn> [-o out.mid] [--check]` | **implemented** | RSN → SMF (type 1, 960 PPQ), port of `rsn2midi.py` |
 | `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, port of `abc2rsn.py`; byte-identical on all golden corpora |
-| `rsn ly <in.rsn> ...` | stub | errors `not yet ported` (RSN → LilyPond follows the ABC port) |
+| `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, port of `rsn2ly.py`; byte-identical on all golden corpora |
 | `rsn pdf <in.rsn> [-o out.pdf]` | stub | structured to render `.ly` then shell to `lilypond`; blocked on `ly` |
 | `rsn audio <in.rsn> [-o out.wav] [--impl sfizz\|fluidsynth]` | stub | structured to render `.mid` then shell to sfizz/fluidsynth |
 
@@ -88,7 +88,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 | Sustain/soft pedal CC64/CC67, ottava, transposition, articulations, slurs | done |
 | Lyrics / chord symbols / figured bass | parsed & checked, not performed (as in Python) |
 | `abc2rsn.py` (ABC → RSN) | done — byte-identical on examples, fixtures, reson8 originals |
-| `rsn2ly.py` (RSN → LilyPond) | stub — after ABC |
+| `rsn2ly.py` (RSN → LilyPond) | done — byte-identical `.ly` on 18 examples + 13 reson8 |
 | `rsn2pdf.py`, audio rendering | stub (blocked on `ly` / on rendering) |
 
 ## Build & test

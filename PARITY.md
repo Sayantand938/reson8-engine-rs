@@ -39,6 +39,18 @@ warning text is identical to Python on all of those corpora.**
 | `examples/abc/voices.rsn` | PASS byte-identical |
 | `examples/abc/waltz.rsn` | PASS byte-identical |
 
+## LilyPond (.ly) output
+
+Method: run Python `rsn2ly.py <in>.rsn -o out.ly` and `rsn ly <in>.rsn -o out.ly`,
+byte-compare the `.ly` files and stderr. Corpora: the 18 committed
+`.rsn` examples above, plus the 13 reson8 originals (Python
+`abc2rsn.py` -> both emitters).
+
+**Result: .ly byte-identical 18/18 committed examples and 13/13 reson8
+originals; stderr (incl. `tab/drums notation deferred: ...` warnings)
+identical on all 31. Repeated runs are byte-identical (determinism
+checked in `tests/ly_golden.rs`).**
+
 ## Extra differential checks (not committed goldens)
 
 - ABC fixtures → Python `abc2rsn.py` → both converters: broken-rhythm,
@@ -111,6 +123,6 @@ values exercised by the corpora match.
 
 ## Not yet ported
 
-`ly` (RSN → LilyPond), `pdf`, `audio` subcommands are stubs that exit 1
+`pdf`, `audio` subcommands are stubs that exit 1
 with `not yet ported`. See README roadmap. The `abc` subcommand is
 implemented (see the ABC section above).
