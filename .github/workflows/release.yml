@@ -38,6 +38,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - name: Install Linux build deps (vst3-host links libxcb)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev
       - name: Build release binary
         run: cargo build --release --locked --features vst --target ${{ matrix.target }}
       - name: Package binary and checksum
