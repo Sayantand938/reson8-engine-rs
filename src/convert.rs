@@ -440,35 +440,51 @@ impl Converter{
      if chars[i]=='"'{ i+=1; while i<chars.len()&&chars[i]!='"'{ i+=if chars[i]=='\\'{2}else{1}; } i+=1; continue; }
      if chars[i]=='$'{
        let start=i; i+=1;
-       let nstart=i;
-       if i<chars.len()&&chars[i].is_ascii_alphabetic(){ while i<chars.len()&&(chars[i].is_ascii_alphanumeric()||chars[i]=='_'){i+=1;} } else {
-         // bare $ -> malformed
-         let found:String=chars[start..].iter().collect::<String>().split_whitespace().next().unwrap_or("").to_string();
-         let at=if stack.is_empty(){Src::new(&src.file,src.line,src.col+start as i128)}else{src.clone()};
-         return self.fail("E303",&format!("malformed motif reference {:?}; write $name, $name^5 or $name^-M2",found),at);
-       }
-       let name:String=chars[nstart..i].iter().collect();
-       // transpose suffix ^(-)?(m|M|P|A|d)?(\d+)
-       let mut semis:Option<i128>=None; let mut sign=1i128;
-       if i<chars.len()&&chars[i]=='^'{
-         let mut j=i+1; if j<chars.len()&&chars[j]=='-'{sign=-1;j+=1;}
+       let (name_opt, name_end) = if i<chars.len()&&chars[i].is_ascii_alphabetic(){
+         let ns=i; let mut j=i+1;
+         while j<chars.len()&&(chars[j].is_alphanumeric()||chars[j]=='_'){j+=1;}
+         (Some(chars[ns..j].iter().collect::<String>()), j)
+       } else { (None, i) };
+       let mut semis:Option<i128>=None;
+       let mut pending_interval:Option<(String,String,i128,i128)>=None;
+       let mut ref_end=name_end;
+       if name_opt.is_some()&&name_end<chars.len()&&chars[name_end]=='^'{
+         let mut j=name_end+1; let mut sign=1i128;
+         if j<chars.len()&&chars[j]=='-'{sign=-1;j+=1;}
          let qstart=j; while j<chars.len()&&"mMPAd".contains(chars[j]){j+=1;}
          let q:String=chars[qstart..j].iter().collect();
          let dstart=j; while j<chars.len()&&chars[j].is_ascii_digit(){j+=1;}
-         if dstart==j{ let at=Src::new(&src.file,src.line,src.col+start as i128); return self.fail("E303","bad motif reference",at); }
-         let num:i128=chars[dstart..j].iter().collect::<String>().parse().unwrap_or(0);
-         let key=format!("{}{}",q,num);
-         let v=interval_value(&key);
-         match v{ Some(s)=>semis=Some(sign*s), None=>{ let at=if stack.is_empty(){Src::new(&src.file,src.line,src.col+start as i128)}else{src.clone()}; return self.fail("E303",&format!("unknown interval {}",key),at); } }
-         i=j;
+         if dstart<j{
+           let num:i128=chars[dstart..j].iter().collect::<String>().parse().unwrap_or(0);
+           pending_interval=Some((q.clone(),format!("{}{}",q,num),num,sign));
+           ref_end=j;
+         }
        }
-       // tail check: next chars ^ (not ") or [@!*~'=><\w] or :digit
-       if i<chars.len(){
-         let c=chars[i];
-         let bad=c=='^'||c=='@'||c=='!'||c=='*'||c=='~'||c=='\''||c=='='||c=='>'||c=='<'||c.is_ascii_alphanumeric()||c=='_'||(c==':'&&i+1<chars.len()&&chars[i+1].is_ascii_digit());
-         if bad{ let at=if stack.is_empty(){Src::new(&src.file,src.line,src.col+start as i128)}else{src.clone()}; let hint=if "@!*~'=>:".contains(c){format!("put a suffix on a group instead, for example [${}]@2",name)}else{"write $name, $name^5 or $name^-M2".to_string()}; return self.fail("E303",&format!("malformed motif reference {:?}; {}",chars[start..i+1].iter().collect::<String>(),hint),at); }
+       let tail:Vec<char>=chars[ref_end..usize::min(ref_end+2,chars.len())].to_vec();
+       let is_word=|c:char| c=='_'||c.is_alphanumeric();
+       let tail_bad = if tail.is_empty(){ false }
+         else if tail[0]=='^'{ !(tail.len()>1&&tail[1]=='"') }
+         else if tail[0]=='@'||tail[0]=='!'||tail[0]=='*'||tail[0]=='~'||tail[0]=='\''||tail[0]=='='||tail[0]=='>'||tail[0]=='<'||is_word(tail[0]){ true }
+         else if tail[0]==':'{ tail.len()>1&&tail[1].is_ascii_digit() }
+         else { false };
+       if name_opt.is_none()||tail_bad{
+         let mut found=String::new();
+         let mut k=start;
+         while k<chars.len()&&!chars[k].is_whitespace()&&chars[k]!='|'&&chars[k]!=','&&chars[k]!=']'&&chars[k]!='}'&&chars[k]!=')'{ found.push(chars[k]); k+=1; }
+         let at=if stack.is_empty(){Src::new(&src.file,src.line,src.col+start as i128)}else{src.clone()};
+         let hint=if name_opt.is_some()&&!tail.is_empty()&&"@!*~'=>:".contains(tail[0]){format!("put a suffix on a group instead, for example [${}]@2",name_opt.clone().unwrap())}else{"write $name, $name^5 or $name^-M2".to_string()};
+         return self.fail("E303",&format!("malformed motif reference {:?}; {}",found,hint),at);
        }
-       let at=if stack.is_empty(){Src::new(&src.file,src.line,src.col+start as i128)}else{src.clone()};
+       let name=name_opt.unwrap();
+       if let Some((q,key,_num,sign))=pending_interval{
+         if !q.is_empty(){
+           match interval_value(&key){ Some(s)=>semis=Some(sign*s), None=>{ let at=if stack.is_empty(){Src::new(&src.file,src.line,src.col+start as i128)}else{src.clone()}; return self.fail("E303",&format!("unknown interval {}",key),at); } }
+         } else {
+           let v=interval_value(&key);
+           semis=v.map(|s|sign*s);
+         }
+       }
+       i=ref_end;       let at=if stack.is_empty(){Src::new(&src.file,src.line,src.col+start as i128)}else{src.clone()};
        if !self.motifs.contains_key(&name){ return self.fail("E401",&format!("unknown motif ${}",name),at); }
        if stack.contains(&name){ return self.fail("E402",&format!("motif ${} refers to itself",name),at); }
        if stack.len()>=MAX_MOTIF_DEPTH{ return self.fail("E303",&format!("motifs are nested more than {} levels deep",MAX_MOTIF_DEPTH),at); }
@@ -1010,7 +1026,7 @@ pub fn bend_cents(&mut self,name:&str,prefix:&str,src:&Src)->i128{
    if clamped!=cents{ self.warn("W304",&format!("\\{} bends {:+} cents, beyond the pitch bend range; it plays at {:+} cents",name,cents,clamped),src.clone()); }
    clamped
  }
- pub fn make_atoms(&mut self,rs:&[(Resolved,bool)],it:&Item,vs:usize,tag:&str,mods_list:Option<&Vec<MemberMods>>,base_gate:F,accent:i128,p_ghost:bool,p_pm:bool,p_ring:bool,p_chunk:bool,p_vel:Option<i128>,p_pick:i128,harm_off:i128,names:&HashSet<String>)->Vec<Atom>{
+ pub fn make_atoms(&mut self,rs:&[(Resolved,bool)],it:&Item,vs:usize,tag:&str,mods_list:Option<&Vec<MemberMods>>,base_gate:F,accent:i128,p_ghost:bool,p_pm:bool,p_ring:bool,p_chunk:bool,p_vel:Option<i128>,p_pick:i128,harm_off:i128,names:&HashSet<String>)->Res<Vec<Atom>>{
    let mut atoms=vec![];
    for (i,((r,mtie))) in rs.iter().enumerate(){
      let mods_empty=MemberMods::default();
@@ -1042,13 +1058,13 @@ pub fn bend_cents(&mut self,name:&str,prefix:&str,src:&Src)->i128{
      let tab_string=pt_i.as_ref().filter(|p|p.kind==PitchKind::Tab).map(|p|p.string).unwrap_or(0);
      let (mut smidi,mut sharm)=(r.midi,0i128);
      if tag=="a"{
-       if r.spell.is_none()&&!r.dead&&pt_i.as_ref().map(|p|p.kind!=PitchKind::Drum).unwrap_or(false){ smidi=r.midi+harm_off; }
+       if r.spell.is_none()&&!r.dead&&pt_i.as_ref().map(|p|p.kind!=PitchKind::Drum).unwrap_or(false){ smidi=r.midi+harm_off; if !(0..=127).contains(&smidi){ return Err(RSNError::new("E303",&format!("pitch is outside the MIDI range (note number {})",smidi),&r.src.file,r.src.line,r.src.col)); } }
        sharm=if r.spell.is_some()&&!r.dead{harm_off}else{0};
      }
      let _=vs;
      atoms.push(Atom{key:(tag.to_string(),i as i128),midi:smidi,cents:r.cents,gate:g,mult:m,tie:*mtie,src:r.src.clone(),spell:r.spell.clone(),accent:note_accent,vel:note_vel,tab_string,tech:r.tech.clone(),bend_env:vec![],harm_off:sharm,gliss:false});
    }
-   atoms
+   Ok(atoms)
  }
  pub fn emit(&mut self,out:&mut BarOut,t:F,share:F,rs:Vec<(Resolved,bool)>,it:&Item,vs:usize,vid:&str,stidx:usize,trem2_in:Option<(Vec<(Resolved,bool)>,F)>,next_hint:bool,mods_list:Option<Vec<MemberMods>>)->Res<()>{
    let accent={ let a=self.vstates[vs].pending_accent; self.vstates[vs].pending_accent=0; a };
@@ -1096,7 +1112,7 @@ pub fn bend_cents(&mut self,name:&str,prefix:&str,src:&Src)->i128{
    let orn_applies=orn_name.is_some()&&pt_single.is_some()&&rs.len()==1&&!rs[0].0.dead&&!tied_into&&matches!(pt_single.as_ref().unwrap().kind,PitchKind::Pitch|PitchKind::Tab)&&trem2_in.is_none();
    if orn_applies{
      let orn_name=orn_name.unwrap(); let pt=pt_single.clone().unwrap();
-     let mut atoms0=self.make_atoms(&rs,it,vs,"a",mods_list.as_ref(),base_gate,accent,p_ghost,p_pm,p_ring,p_chunk,p_vel,p_pick,harm_off,&names);
+     let mut atoms0=self.make_atoms(&rs,it,vs,"a",mods_list.as_ref(),base_gate,accent,p_ghost,p_pm,p_ring,p_chunk,p_vel,p_pick,harm_off,&names)?;
      atoms0[0].bend_env=bend_env.clone();
      let (r0,tie)=rs[0].clone(); let midi=r0.midi; let cents=r0.cents; let _dead=r0.dead; let tech=r0.tech.clone(); let spell=r0.spell.clone(); let src=r0.src.clone();
      let tab_string=if pt.kind==PitchKind::Tab{pt.string}else{0};
@@ -1119,10 +1135,8 @@ pub fn bend_cents(&mut self,name:&str,prefix:&str,src:&Src)->i128{
      self.vstates[vs].last_notes=vec![*mains.last().unwrap_or(&seg_notes.last().unwrap().1)];
      return Ok(());
    }
-   let mut atoms=self.make_atoms(&rs,it,vs,"a",mods_list.as_ref(),base_gate,accent,p_ghost,p_pm,p_ring,p_chunk,p_vel,p_pick,harm_off,&names);
+   let mut atoms=self.make_atoms(&rs,it,vs,"a",mods_list.as_ref(),base_gate,accent,p_ghost,p_pm,p_ring,p_chunk,p_vel,p_pick,harm_off,&names)?;
    for (i,a) in atoms.iter_mut().enumerate(){ if i==0{a.bend_env=bend_env.clone();} if names.contains("gliss")&&rs.len()==1&&!rs[0].0.dead&&i==0{a.gliss=true;} }
-   // range check harm for non-spell
-   for a in &atoms{ if a.spell.is_none()&&!rs[0].0.dead{ /* python checks in make_atoms per atom */ } }
    let mut inst:Vec<(Atom,F,F,i128,f64,bool,bool)>=vec![]; // atom, off,dur,accent_delta,mult_factor,tie,skip
    let mut last_group="a".to_string();
    let (mut trem_d,mut ras_n)=(None::<i128>,None::<i128>);
@@ -1132,7 +1146,7 @@ pub fn bend_cents(&mut self,name:&str,prefix:&str,src:&Src)->i128{
    if let Some(n)=ras_n{ if !(1..=16).contains(&n){ return self.fail("E303",&format!("rasgueado repeats must be between 1 and 16, found :{}",n),src0); } }
    if trem_d.is_some()&&trem2_in.is_some(){
      let (prs,total)=trem2_in.clone().unwrap();
-     let patoms=self.make_atoms(&prs,it,vs,"b",None,base_gate,accent,p_ghost,p_pm,p_ring,p_chunk,p_vel,p_pick,harm_off,&names);
+     let patoms=self.make_atoms(&prs,it,vs,"b",None,base_gate,accent,p_ghost,p_pm,p_ring,p_chunk,p_vel,p_pick,harm_off,&names)?;
      let segs=segments_fn(total,F::new(1,trem_d.unwrap()),2);
      last_group=if (segs.len() as i128-1)%2==0{"a".to_string()}else{"b".to_string()};
      for (si,(rel,dur)) in segs.iter().enumerate(){ let group=if si%2==0{&atoms}else{&patoms}; for a in group{ inst.push((a.clone(),t+*rel,*dur,0,1.0,if si==segs.len()-1{a.tie}else{false},si>0)); } }

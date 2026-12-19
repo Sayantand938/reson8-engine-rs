@@ -323,41 +323,88 @@ fn symbol_suffix_match(s:&str)->bool{
  false
 }
 fn byte_idx(s:&str,char_i:usize)->usize{ s.char_indices().nth(char_i).map(|(b,_)|b).unwrap_or(s.len()) }
+fn chord_starts(chars:&[char],pos:usize,prefix:&str)->bool{
+  let p:Vec<char>=prefix.chars().collect();
+  pos+p.len()<=chars.len() && chars[pos..pos+p.len()]==p[..]
+}
+fn chord_part_ends(chars:&[char],pos:usize)->Vec<usize>{
+  let mut ends=vec![];
+  if chord_starts(chars,pos,"sus"){ ends.push(pos+3); if pos+3<chars.len()&&(chars[pos+3]=='2'||chars[pos+3]=='4'){ ends.push(pos+4);} }
+  if chord_starts(chars,pos,"add"){ let mut j=pos+3; while j<chars.len()&&chars[j].is_ascii_digit(){j+=1;} if j>pos+3{ for e in pos+4..=j{ends.push(e);} } }
+  for pre in ["","#","b","add","no"]{
+    if pre.is_empty()||chord_starts(chars,pos,pre){
+      let mut j=pos+pre.chars().count(); let ds=j;
+      while j<chars.len()&&chars[j].is_ascii_digit(){j+=1;}
+      if j>ds{ for e in ds+1..=j{ends.push(e);} }
+    }
+  }
+  ends.sort(); ends.dedup(); ends
+}
+fn chord_parts_closure(chars:&[char],start:usize)->Vec<usize>{
+  let mut seen=vec![start]; let mut frontier=vec![start];
+  while let Some(p)=frontier.pop(){
+    for e in chord_part_ends(chars,p){ if !seen.contains(&e){ seen.push(e); frontier.push(e);} }
+  }
+  seen
+}
+fn chord_paren_ends(chars:&[char],pos:usize)->Vec<usize>{
+  let mut out=vec![];
+  if pos>=chars.len()||chars[pos]!='(' { return out; }
+  fn rec(chars:&[char],p:usize,out:&mut Vec<usize>){
+    for e in chord_part_ends(chars,p){
+      if e<chars.len()&&chars[e]==')'{ out.push(e+1); }
+      if e<chars.len()&&chars[e]==','{ rec(chars,e+1,out); }
+    }
+  }
+  rec(chars,pos+1,&mut out);
+  out
+}
+fn chord_slash_ends(chars:&[char],pos:usize)->Vec<usize>{
+  let mut out=vec![];
+  if pos<chars.len()&&chars[pos]=='/'{
+    let i=pos+1;
+    if i<chars.len()&&('A'..='G').contains(&chars[i]){
+      out.push(i+1);
+      if i+1<chars.len()&&(chars[i+1]=='#'||chars[i+1]=='b'){ out.push(i+2); }
+    }
+  }
+  out
+}
 fn is_chord_symbol(tok:&str)->bool{
- // approx CHORD regex
- let mut s=tok;
- // root [A-G][#b]?
- let mut chars=s.chars(); let first=chars.next(); if first.is_none()||!('A'..='G').contains(&first.unwrap()){return false;}
- s=&s[first.unwrap().len_utf8()..];
- if s.starts_with('#')||s.starts_with('b'){ s=&s[1..]; }
- // qualities longest first
- for q in ["mmaj7","maj7","m7b5","m7","m6","dim7","dim","aug","sus2","sus4","sus","m","7","6","5"]{ if s.starts_with(q){ s=&s[q.len()..]; break; } }
- // parts: (sus(2|4)?|add\d+|(#|b|add|no)?\d+)*
- loop{
-   if let Some(r)=s.strip_prefix("sus"){ s=r; if s.starts_with('2')||s.starts_with('4'){s=&s[1..];} continue; }
-   if let Some(r)=s.strip_prefix("add"){ let mut i=0; let rc:Vec<char>=r.chars().collect(); while i<rc.len()&&rc[i].is_ascii_digit(){i+=1;} if i==0{break;} s=&r[byte_idx(r,i)..]; continue; }
-   let mut r=s;
-   if r.starts_with('#')||r.starts_with('b'){r=&r[1..];} else if r.starts_with("add"){r=&r[3..];} // handled
-   // no?
-   if r.starts_with("no"){r=&r[2..];}
-   let mut i=0; let rc:Vec<char>=r.chars().collect(); while i<rc.len()&&rc[i].is_ascii_digit(){i+=1;}
-   if i>0{ s=&r[byte_idx(r,i)..]; continue; }
-   break;
+ let chars:Vec<char>=tok.chars().collect();
+ if chars.is_empty()||!('A'..='G').contains(&chars[0]){ return false; }
+ let mut roots=vec![1usize];
+ if chars.len()>1&&(chars[1]=='#'||chars[1]=='b'){ roots.push(2); }
+ let qualities=["mmaj7","maj7","m7b5","m7","m6","m","dim7","dim","aug","sus2","sus4","sus","7","6","5"];
+ for root in roots{
+   let mut starts=vec![root];
+   for q in qualities{ if chord_starts(&chars,root,q){ starts.push(root+q.chars().count()); } }
+   for st in starts{
+     for p in chord_parts_closure(&chars,st){
+       if p==chars.len(){ return true; }
+       for pe in chord_paren_ends(&chars,p){
+         if pe==chars.len(){ return true; }
+         for se in chord_slash_ends(&chars,pe){ if se==chars.len(){ return true; } }
+       }
+       for se in chord_slash_ends(&chars,p){ if se==chars.len(){ return true; } }
+     }
+   }
  }
- if s.starts_with('('){ if let Some(end)=s.find(')'){ s=&s[end+1..]; } else {return false;} }
- if s.starts_with('/'){ s=&s[1..]; if s.is_empty()||!('A'..='G').contains(&s.chars().next().unwrap()){return false;} s=&s[1..]; if s.starts_with('#')||s.starts_with('b'){s=&s[1..];} }
- s.is_empty()
+ false
 }
 fn is_figure(tok:&str)->bool{
- // (?:[#bn]?\d+[#bn]?|[#bn])(?:/(?:...))*
- for part in tok.split('/'){ if part.is_empty(){return false;}
-   let mut s=part;
-   if s.starts_with('#')||s.starts_with('b')||s.starts_with('n'){ s=&s[1..]; if s.is_empty(){continue;} }
-   let mut i=0; let rc:Vec<char>=s.chars().collect(); while i<rc.len()&&rc[i].is_ascii_digit(){i+=1;}
-   if i==0{return false;}
-   s=&s[byte_idx(s,i)..];
-   if s.starts_with('#')||s.starts_with('b')||s.starts_with('n'){ s=&s[1..]; }
-   if !s.is_empty(){return false;}
+ let is_acc=|c:char| c=='#'||c=='b'||c=='n';
+ for part in tok.split('/'){
+   let cs:Vec<char>=part.chars().collect();
+   if cs.is_empty(){ return false; }
+   if cs.len()==1&&is_acc(cs[0]){ continue; }
+   let mut i=0;
+   if is_acc(cs[i]){ i+=1; }
+   let ds=i;
+   while i<cs.len()&&cs[i].is_ascii_digit(){ i+=1; }
+   if i==ds{ return false; }
+   if i<cs.len()&&is_acc(cs[i]){ i+=1; }
+   if i!=cs.len(){ return false; }
  }
  true
 }

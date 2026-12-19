@@ -37,7 +37,7 @@ impl BarParser{
    if slur==0&&c==Some('\\'){ let mut ev=self.command_event()?; let mut r=phrasing; r.append(&mut ev); return Ok(r); }
    if slur==0&&(c==Some('^')||c==Some('_'))&&self.peek(1)=='"'{ self.i+=1; let _=self.string_tok()?; return Ok(phrasing); }
    if c==Some('{'){ self.i+=1; let inner=self.seq("}")?; if self.peek(0)!='}'{ return Err(self.err("E303","unclosed {")); } self.i+=1; let mut r=phrasing; r.extend(inner); return Ok(r); }
-   let mut item=self.core()?; item.slur_open+=slur; self.suffix(&mut item)?; let mut expanded=self.expand(item); let mut r=phrasing; r.append(&mut expanded); Ok(r)
+   let mut item=self.core()?; item.slur_open+=slur; self.suffix(&mut item)?; let mut expanded=self.expand(item)?; let mut r=phrasing; r.append(&mut expanded); Ok(r)
  }
  pub fn core(&mut self)->Res<Item>{
    let c=self.peek(0); let col=self.i as i128;
@@ -182,7 +182,7 @@ impl BarParser{
  pub fn command_event(&mut self)->Res<Vec<Element>>{
    let mut cmd=self.command()?; let n=cmd.name.clone();
    if ["grace","acc","app"].contains(&n.as_str())&&self.peek(0)=='['{ self.i+=1; let els=self.seq("]")?; self.expect(']')?; return Ok(vec![Element::Grace{kind:n,elements:els,col:cmd.col}]); }
-   if n=="cue"&&self.peek(0)=='['{ self.i+=1; let els=self.seq("]")?; let mut it=Item::new("cue",cmd.col); it.size=Self::count(&els); it.children=els; self.expect(']')?; self.suffix(&mut it)?; return Ok(self.expand(it)); }
+   if n=="cue"&&self.peek(0)=='['{ self.i+=1; let els=self.seq("]")?; let mut it=Item::new("cue",cmd.col); it.size=Self::count(&els); it.children=els; self.expect(']')?; self.suffix(&mut it)?; return self.expand(it); }
    if ARG_COMMANDS.contains(&n.as_str()){
      cmd.args.push(self.arg_token()?);
      loop{ let save=self.i; self.ws();
@@ -201,12 +201,13 @@ impl BarParser{
    Ok(vec![Element::Cmd(cmd)])
  }
  fn peek_at(&self,idx:usize)->char{ self.t.get(idx).copied().unwrap_or('\0') }
- pub fn expand(&mut self,mut item:Item)->Vec<Element>{
+ pub fn expand(&mut self,mut item:Item)->Res<Vec<Element>>{
    let reps=std::mem::take(&mut item.reps);
+   let orig_col=item.col as usize;
    let mut cur:Vec<Item>=vec![item];
    for (op,n) in reps{
      self.repeated+= (cur.iter().map(|it|it.size).sum::<i128>()*n) as usize;
-     if self.repeated>MAX_BAR_ITEMS{ /* error deferred: store flag via panic-free marker */ }
+     if self.repeated>MAX_BAR_ITEMS{ return Err(self.err_at("E303",&format!("repeats make more than {} items in this bar",MAX_BAR_ITEMS),orig_col)); }
      let mut new:Vec<Item>=vec![];
      for it in &cur{
        if op=='*'{
@@ -220,6 +221,6 @@ impl BarParser{
      }
      cur=new;
    }
-   cur.into_iter().map(Element::Item).collect()
+   Ok(cur.into_iter().map(Element::Item).collect())
  }
 }
