@@ -11,7 +11,7 @@ use crate::convert::Converter;
 use crate::frac::Fraction as F;
 use crate::model::*;
 use crate::parse::{dir_tokenize, key_alts, note_to_midi, parse_tempo, parse_time, symbol_top_items, unquote, yaml_string};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const PAPER_PRESETS: &[(&str, &str, &str)] = &[
     ("a4", "210", "297"),
@@ -443,6 +443,134 @@ pub fn chord_base_for_token(tok: &str) -> Option<(String, Option<String>)> {
     let rootq = if quality.is_empty() { root } else { format!("{}:{}", root, quality) };
     Some((rootq, bass))
 }
+
+
+// ------------------------------------------------------- chord naming
+//
+// LilyPond 2.26 misconstructs chordmode quality templates (e.g. d:m
+// yields only root+9th) and its default namer then misnames every
+// qualified chord. Chords are therefore emitted as explicit pitch
+// sets (<bf d' f' b'>) and named by a custom namer driven by a
+// per-song interval -> suffix table built from chords::realize_symbol.
+
+fn chord_root_parse(sym: &str) -> Option<(usize, i128, i128, String)> {
+    let chars: Vec<char> = sym.chars().collect();
+    if chars.is_empty() || !('A'..='G').contains(&chars[0]) { return None; }
+    let letter = chars[0].to_ascii_lowercase();
+    let lidx = "cdefgab".find(letter)?;
+    let natural: i128 = match letter {
+        'c' => 0, 'd' => 2, 'e' => 4, 'f' => 5, 'g' => 7, 'a' => 9, _ => 11,
+    };
+    let mut alt: i128 = 0;
+    let mut idx = 1;
+    if idx < chars.len() && chars[idx] == '#' { alt = 1; idx += 1; }
+    else if idx < chars.len() && chars[idx] == 'b' { alt = -1; idx += 1; }
+    let root_pc = (natural + alt).rem_euclid(12);
+    let rest: String = chars[idx..].iter().collect();
+    let suffix = rest.split('/').next().unwrap_or("").to_string();
+    Some((lidx, alt, root_pc, suffix))
+}
+
+fn explicit_chord_token(sym: &str, bass: Option<&str>) -> Option<String> {
+    let pitches = crate::chords::realize_symbol(sym)?;
+    if pitches.is_empty() { return None; }
+    let (lidx, alt, root_pc, _suffix) = chord_root_parse(sym)?;
+    if pitches[0].rem_euclid(12) != root_pc { return None; }
+    let root_pitch = pitches[0];
+    let mut names: Vec<String> = vec![];
+    if let Some(b) = bass { names.push(format!("{},", b)); }
+    for (i, p) in pitches.iter().enumerate() {
+        if i == 0 {
+            names.push(eng_name(lidx, alt, 3));
+        } else {
+            let off = p - root_pitch;
+            let pc = p.rem_euclid(12) as usize;
+            names.push(format!("{}{}", SHARP_NAMES[pc], octave_marks(3 + (root_pc + off) / 12)));
+        }
+    }
+    Some(format!("<{}>", names.join(" ")))
+}
+
+fn chord_core_symbols(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    for raw in symbol_top_items(text) {
+        if raw == "_" { continue; }
+        if raw.starts_with('[') && raw.ends_with(']') {
+            for t in raw[1..raw.len() - 1].split_whitespace() { out.push(chord_item_tok(t)); }
+            continue;
+        }
+        out.push(chord_item_tok(&raw));
+    }
+    out
+}
+
+fn chord_table_entries(
+    chord_text: &HashMap<(String, usize), String>,
+) -> BTreeMap<Vec<i128>, String> {
+    let mut table: BTreeMap<Vec<i128>, String> = BTreeMap::new();
+    let mut texts: Vec<&String> = chord_text.values().collect();
+    texts.sort();
+    for text in texts {
+        for sym in chord_core_symbols(text) {
+            let Some(pitches) = crate::chords::realize_symbol(&sym) else { continue; };
+            if pitches.is_empty() { continue; }
+            let Some((_l, _a, root_pc, suffix)) = chord_root_parse(&sym) else { continue; };
+            if pitches[0].rem_euclid(12) != root_pc { continue; }
+            let mut intervals: Vec<i128> =
+                pitches.iter().map(|p| (p - pitches[0]).rem_euclid(12)).collect();
+            intervals.sort();
+            intervals.dedup();
+            table.entry(intervals).or_insert(suffix);
+        }
+    }
+    table
+}
+
+
+const RSN_CHORD_NAMER_SCHEME: &str = r#"
+#(define (rsn-unique-sorted xs)
+  (cond ((null? xs) '())
+        ((null? (cdr xs)) xs)
+        ((= (car xs) (cadr xs)) (rsn-unique-sorted (cdr xs)))
+        (else (cons (car xs) (rsn-unique-sorted (cdr xs))))))
+#(define (rsn-chord-names in-pitches bass inversion context)
+  (if (null? in-pitches)
+      (markup "")
+      (let* ((sorted (sort in-pitches
+                           (lambda (a b) (< (ly:pitch-semitones a) (ly:pitch-semitones b)))))
+             (name-root (ly:context-property context 'chordRootNamer))
+             (pick (let loop ((cands sorted) (seen '()))
+                     (cond ((null? cands) #f)
+                           ((memv (modulo (ly:pitch-semitones (car cands)) 12) seen)
+                            (loop (cdr cands) seen))
+                           (else
+                            (let* ((root (car cands))
+                                   (rsemi (ly:pitch-semitones root))
+                                   (intervals (rsn-unique-sorted
+                                                (sort (map (lambda (p)
+                                                             (modulo (- (ly:pitch-semitones p) rsemi) 12))
+                                                          in-pitches)
+                                                      <)))
+                                   (suffix (assoc-get intervals rsn-chord-table #f)))
+                              (if suffix
+                                  (cons root suffix)
+                                  (loop (cdr cands)
+                                        (cons (modulo rsemi 12) seen))))))))
+             (lowest (car sorted)))
+        (if pick
+            (let* ((root (car pick))
+                   (suffix (cdr pick))
+                   (parts (list (name-root root #f))))
+              (if (and suffix (not (string=? suffix "")))
+                  (set! parts (append parts (list (make-super-markup (markup suffix))))))
+              (if (and (> (length sorted) 1)
+                       (not (= (modulo (ly:pitch-semitones lowest) 12)
+                               (modulo (ly:pitch-semitones root) 12))))
+                  (set! parts (append parts (list (ly:context-property context 'slashChordSeparator)
+                                                  (name-root lowest #f)))))
+              (make-line-markup parts))
+            (make-line-markup (list (name-root lowest #f)))))))
+"#;
 
 fn exts_all_b(rest: &str, paren: &str) -> Vec<(String, String)> {
     chord_ext_tokens(rest, paren).into_iter().filter(|e| e.0 == "b").collect()
@@ -1496,9 +1624,16 @@ fn chord_bar_tokens(text: Option<&str>, bar_len: F) -> Vec<String> {
         } else {
             (vec![scaling_dur(*share)], None)
         };
+        let explicit = explicit_chord_token(&tok, use_bass.as_deref());
         for (i, ds) in pieces.iter().enumerate() {
-            let mut t2 = format!("{} {}", rootq, ds);
-            if let Some(b) = &use_bass { t2.push_str(&format!("/{}", b)); }
+            let mut t2 = match &explicit {
+                Some(e) => format!("{} {}", e, ds),
+                None => {
+                    let mut s = format!("{} {}", rootq, ds);
+                    if let Some(b) = &use_bass { s.push_str(&format!("/{}", b)); }
+                    s
+                }
+            };
             if i + 1 < pieces.len() { t2.push('~'); }
             out.push(t2);
         }
@@ -1753,6 +1888,8 @@ fn assemble(conv: &Converter, emitter: &mut Emitter, paper_key: &str) -> Res<Str
     }
     let voice_bars = std::mem::take(&mut emitter.voice_bars);
 
+    let chord_table = chord_table_entries(&chord_text);
+    let mut any_chords = false;
     let mut part_exprs: Vec<Vec<String>> = vec![];
     for part in &conv.parts {
         let staffs: Vec<Staff> = part.staff_ids.iter()
@@ -1836,6 +1973,7 @@ fn assemble(conv: &Converter, emitter: &mut Emitter, paper_key: &str) -> Res<Str
                 with_block = vec![format!("\\with {{ instrumentName = \"{}\" }}", escape_ly(&part.name))];
             }
             if !chord_expr.is_empty() {
+                any_chords = true;
                 let mut e = vec!["\\new Staff".to_string()];
                 e.extend(with_block.iter().cloned());
                 e.push("<<".to_string());
@@ -1911,6 +2049,17 @@ fn assemble(conv: &Converter, emitter: &mut Emitter, paper_key: &str) -> Res<Str
     }
     let (pw, ph) = PAPER_PRESETS.iter().find(|(k, _, _)| *k == paper_key).map(|(_, w, h)| (*w, *h)).unwrap_or(("210", "297"));
     lines.push(format!("\\paper {{ paper-width = {}\\mm paper-height = {}\\mm }}", pw, ph));
+    if any_chords && !chord_table.is_empty() {
+        let mut entries = String::from("#(define rsn-chord-table (list");
+        for (intervals, suffix) in &chord_table {
+            let iv: Vec<String> = intervals.iter().map(|i| i.to_string()).collect();
+            entries.push_str(&format!(" (cons (list {}) \"{}\")", iv.join(" "), escape_ly(suffix)));
+        }
+        entries.push_str("))");
+        lines.push(entries);
+        lines.push(RSN_CHORD_NAMER_SCHEME.to_string());
+        lines.push("\\layout { \\context { \\ChordNames chordNameFunction = #rsn-chord-names } }".to_string());
+    }
     let mut score: Vec<String> = vec!["\\score {".to_string(), "<<".to_string()];
     for e in &part_exprs { score.push(e.join(" ")); }
     for e in &lyric_exprs { score.push(e.join(" ")); }

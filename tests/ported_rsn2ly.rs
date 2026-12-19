@@ -108,7 +108,7 @@ fn test_chordmode_integration() {
     let text = "rsn 1.0\ntitle \"T\"\ntime 4/4\nch: | C@2 G7@2 |\n| c4@4 |]\n";
     let (ly, _) = ly_conv(text);
     let s = norm(&ly);
-    assert!(s.contains("\\chordmode { c 2 g:7 2"), "s={}", s);
+    assert!(s.contains("\\chordmode { <c e g> 2 <g b d' f'> 2"), "s={}", s);
 }
 #[test]
 fn test_dynamics_articulations_slurs() {

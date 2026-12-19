@@ -141,7 +141,7 @@ fn ly_feature_cases() {
     }
     // chordmode integration
     let (ok, ly, _) = ly_of("rsn 1.0\ntitle \"T\"\ntime 4/4\nch: | C@2 G7@2 |\n| c4@4 |]\n");
-    assert!(ok && ly.split_whitespace().collect::<Vec<_>>().join(" ").contains("\\chordmode { c 2 g:7 2"), "chordmode");
+    assert!(ok && ly.split_whitespace().collect::<Vec<_>>().join(" ").contains("\\chordmode { <c e g> 2 <g b d' f'> 2"), "chordmode");
     // tab deferred warning text
     let (ok, _ly, err) = ly_of("rsn 1.0\ntime 4/4\npart gtr \"Guitar\"\nstaff gtr.std clef=treble8vb\nstaff gtr.tab clef=tab tuning=guitar of=gtr.std\ngtr.std: | e3@4 |]\ngtr.tab: | s@4 |]\n");
     assert!(ok && err.contains("tab/drums notation deferred") && err.contains("gtr.tab"), "tab warning: {}", err);
@@ -192,6 +192,29 @@ fn pdf_renders_twinkle() {
         assert!(pages >= 1, "pdfinfo pages: {}", pages);
         eprintln!("pdf twinkle: {} bytes, {} page(s) (pdfinfo)", bytes.len(), pages);
     }
+}
+
+#[test]
+fn ly_chords_use_explicit_pitches_and_custom_namer() {
+    // Regression: LilyPond 2.26 chordmode templates construct wrong
+    // pitch sets (d:m -> root+9th only) and its default namer then
+    // misnames every qualified chord (Dm -> "Dsus2"). The engine must
+    // emit explicit pitch sets and name them with its own namer fed by
+    // a per-song interval -> suffix table.
+    let dir = tmpdir("chordnames");
+    let rsn = dir.join("chords.rsn");
+    std::fs::write(&rsn, "rsn 1.0\n---\ntitle: T\n---\nkey F  time 4/4  tempo 77\n\npart vocal \"Vocal Melody\"\nstaff vocal clef=treble\n\nvocal.ch: | Bbmaj7 | Dm | A7 | C6 | E7/B | F |\nvocal:    | R | R | R | R | R | R |\n").unwrap();
+    let out = dir.join("chords.ly");
+    let o = Command::new(bin()).arg("ly").arg(&rsn).arg("-o").arg(&out).output().unwrap();
+    assert!(o.status.success(), "rsn ly failed: {}", String::from_utf8_lossy(&o.stderr));
+    let ly = std::fs::read_to_string(&out).unwrap();
+    assert!(ly.contains("rsn-chord-names"), "custom namer missing:\n{}", ly);
+    assert!(ly.contains("(list 0 3 7) \"m\""), "minor table entry missing:\n{}", ly);
+    assert!(ly.contains("(list 0 4 7 11) \"maj7\""), "maj7 table entry missing:\n{}", ly);
+    assert!(ly.contains("<bf d' f' a'>"), "explicit Bbmaj7 pitches missing:\n{}", ly);
+    assert!(ly.contains("<b, e gs b d'>"), "explicit E7/B pitches missing:\n{}", ly);
+    assert!(!ly.contains("bf:maj7"), "template token leaked:\n{}", ly);
+    assert!(!ly.contains("d:m"), "template token leaked:\n{}", ly);
 }
 
 #[test]
