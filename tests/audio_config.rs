@@ -4,7 +4,13 @@ use std::process::{Command, Output};
 fn bin() -> &'static str { env!("CARGO_BIN_EXE_rsn") }
 
 fn run_env(args: &[&str], cfg: &str) -> Output {
-    Command::new(bin()).args(args).env("RSN_CONFIG", cfg).output().unwrap()
+    let mut cmd = Command::new(bin());
+    cmd.args(args).env("RSN_CONFIG", cfg);
+    match vst_helper() {
+        Some(h) => { cmd.env("RSN_VST_RENDER", h); }
+        None => { cmd.env_remove("RSN_VST_RENDER"); }
+    }
+    cmd.output().unwrap()
 }
 
 fn tmpdir(name: &str) -> PathBuf {
@@ -14,20 +20,57 @@ fn tmpdir(name: &str) -> PathBuf {
     d
 }
 
-fn test_soundfont() -> Option<PathBuf> {
-    let on_path = std::env::var("PATH").map(|p| {
-        std::env::split_paths(&p).any(|d| d.join("fluidsynth").is_file())
-    }).unwrap_or(false);
-    if !on_path { return None; }
-    if let Ok(p) = std::env::var("RSN_TEST_SOUNDFONT") {
+fn vst_helper() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("RSN_VST_RENDER") {
+        let pb = PathBuf::from(&p);
+        if pb.is_file() { return Some(pb); }
+    }
+    if let Some(p) = option_env!("CARGO_BIN_EXE_rsn-vst-render") {
         let pb = PathBuf::from(p);
         if pb.is_file() { return Some(pb); }
     }
-    for cand in ["/usr/share/soundfonts/FluidR3_GM.sf2", "/usr/share/soundfonts/FluidR3_GS.sf2"] {
-        let pb = PathBuf::from(cand);
-        if pb.is_file() { return Some(pb); }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+            let cand = dir.join(exe_name);
+            if cand.is_file() { return Some(cand); }
+            if let Some(parent) = dir.parent() {
+                let cand = parent.join(exe_name);
+                if cand.is_file() { return Some(cand); }
+            }
+        }
+    }
+    {
+        let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+        let cand = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("debug").join(exe_name);
+        if cand.is_file() { return Some(cand); }
+    }
+    let rsn_bin = PathBuf::from(bin());
+    if let Some(dir) = rsn_bin.parent() {
+        let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+        let cand = dir.join(exe_name);
+        if cand.is_file() { return Some(cand); }
+    }
+    if let Ok(p) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&p) {
+            let cand = dir.join("rsn-vst-render");
+            if cand.is_file() { return Some(cand); }
+        }
     }
     None
+}
+
+/// VST3 plugin for rendering tests, only when the rsn-vst-render
+/// helper is also available (engine-side VST works in default builds
+/// via helper discovery, so this is a runtime guard, not a cfg gate).
+fn test_plugin() -> Option<PathBuf> {
+    vst_helper()?;
+    if let Ok(p) = std::env::var("RSN_TEST_VST3") {
+        let pb = PathBuf::from(p);
+        if pb.exists() { return Some(pb); }
+    }
+    let pb = PathBuf::from("/usr/lib/vst3/sfizz.vst3");
+    if pb.exists() { Some(pb) } else { None }
 }
 
 fn wav_frames(path: &Path) -> (usize, usize) {
@@ -68,8 +111,8 @@ const TWO_PARTS: &str = "rsn 1.0\nkey C time 4/4 tempo 100\npart top \"Top\" ins
 
 #[test]
 fn config_file_supplies_soundfont_and_parts() {
-    let Some(sf) = test_soundfont() else {
-        eprintln!("SKIP audio_config: no fluidsynth/.sf2 available");
+    let Some(sf) = test_plugin() else {
+        eprintln!("SKIP audio_config: no sfizz.vst3 plugin / rsn-vst-render helper available");
         return;
     };
     let dir = tmpdir("cfgfile");
@@ -77,7 +120,7 @@ fn config_file_supplies_soundfont_and_parts() {
     std::fs::write(&src, TWO_PARTS).unwrap();
     let cfg = dir.join("config.toml");
     std::fs::write(&cfg, format!(
-        "[defaults]\nimpl = \"fluidsynth\"\n\n[instruments.gm]\nimpl = \"fluidsynth\"\nsoundfont = \"{}\"\n\n[parts]\ntop = \"gm\"\nlow = \"gm\"\n",
+        "[defaults]\nimpl = \"vst\"\n\n[instruments.gm]\nimpl = \"vst\"\nsoundfont = \"{}\"\n\n[parts]\ntop = \"gm\"\nlow = \"gm\"\n",
         sf.display()
     )).unwrap();
     let sdir = dir.join("stems");
@@ -98,14 +141,14 @@ fn config_file_supplies_soundfont_and_parts() {
 
 #[test]
 fn rsn_header_audio_soundfont_supplies_font() {
-    let Some(sf) = test_soundfont() else {
-        eprintln!("SKIP audio_config: no fluidsynth/.sf2 available");
+    let Some(sf) = test_plugin() else {
+        eprintln!("SKIP audio_config: no sfizz.vst3 plugin / rsn-vst-render helper available");
         return;
     };
     let dir = tmpdir("header");
     let src = dir.join("one.rsn");
     std::fs::write(&src, format!(
-        "rsn 1.0\n---\ntitle: \"Header\"\naudio.main.soundfont: {}\naudio.main.impl: fluidsynth\n---\nkey C time 4/4 tempo 100\n| c4 c4 g4 g4 | a4 a4 g4@2 |]\n",
+        "rsn 1.0\n---\ntitle: \"Header\"\naudio.main.soundfont: {}\naudio.main.impl: vst\n---\nkey C time 4/4 tempo 100\n| c4 c4 g4 g4 | a4 a4 g4@2 |]\n",
         sf.display()
     )).unwrap();
     let sdir = dir.join("stems");
@@ -121,8 +164,8 @@ fn rsn_header_audio_soundfont_supplies_font() {
 
 #[test]
 fn mix_out_sums_stems_with_gains() {
-    let Some(sf) = test_soundfont() else {
-        eprintln!("SKIP audio_config: no fluidsynth/.sf2 available");
+    let Some(sf) = test_plugin() else {
+        eprintln!("SKIP audio_config: no sfizz.vst3 plugin / rsn-vst-render helper available");
         return;
     };
     let dir = tmpdir("mixout");
@@ -134,7 +177,7 @@ fn mix_out_sums_stems_with_gains() {
         "audio", src.to_str().unwrap(),
         "--stems-dir", sdir.to_str().unwrap(),
         "--soundfont", sf.to_str().unwrap(),
-        "--impl", "fluidsynth",
+        "--impl", "vst",
         "--gain-for", "top=0.5",
         "--gain-for", "low=0.25",
         "--mix-out", mix.to_str().unwrap(),
@@ -159,7 +202,7 @@ fn impl_for_and_mix_out_validation() {
     let o = run_env(&[
         "audio", src.to_str().unwrap(),
         "--stems-dir", sdir.to_str().unwrap(),
-        "--soundfont", "/nonexistent.sf2",
+        "--soundfont", "/nonexistent.vst3",
         "--impl-for", "top=bogus",
     ], "");
     assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
@@ -169,7 +212,7 @@ fn impl_for_and_mix_out_validation() {
     // --mix-out without --stems-dir: exit 2.
     let o = run_env(&[
         "audio", src.to_str().unwrap(),
-        "--soundfont", "/nonexistent.sf2",
+        "--soundfont", "/nonexistent.vst3",
         "--mix-out", dir.join("final.wav").to_str().unwrap(),
     ], "");
     assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
@@ -185,4 +228,39 @@ fn impl_for_and_mix_out_validation() {
     ], "");
     assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
     assert!(String::from_utf8_lossy(&o.stderr).contains("bad.toml"), "error must name the config file");
+
+    // Removed renderers: --impl sfizz/fluidsynth and --impl-for fluidsynth
+    // fail exit 2 with only 'vst' offered.
+    for bad in ["sfizz", "fluidsynth"] {
+        let o = run_env(&[
+            "audio", src.to_str().unwrap(),
+            "--stems-dir", sdir.to_str().unwrap(),
+            "--soundfont", "/nonexistent.vst3",
+            "--impl", bad,
+        ], "");
+        assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        assert!(err.contains("--impl") && err.contains(bad) && err.contains("choose from 'vst'"), "error must name --impl, value and 'vst' choice: {}", err);
+    }
+    let o = run_env(&[
+        "audio", src.to_str().unwrap(),
+        "--stems-dir", sdir.to_str().unwrap(),
+        "--soundfont", "/nonexistent.vst3",
+        "--impl-for", "top=fluidsynth",
+    ], "");
+    assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(err.contains("--impl-for") && err.contains("fluidsynth") && err.contains("choose from 'vst'"), "error must name --impl-for, value and 'vst' choice: {}", err);
+
+    // Global-config instrument with a removed impl: exit 2 at resolve time.
+    let bad_impl_cfg = dir.join("badimpl.toml");
+    std::fs::write(&bad_impl_cfg, "[instruments.gm]\nimpl = \"sfizz\"\nsoundfont = \"/nonexistent.vst3\"\n\n[parts]\ntop = \"gm\"\nlow = \"gm\"\n").unwrap();
+    let o = run_env(&[
+        "audio", src.to_str().unwrap(),
+        "--stems-dir", sdir.to_str().unwrap(),
+        "--config", bad_impl_cfg.to_str().unwrap(),
+    ], "");
+    assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(err.contains("sfizz") && err.contains("choose from 'vst'"), "error must name the invalid impl and 'vst' choice: {}", err);
 }

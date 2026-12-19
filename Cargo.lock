@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "rsn"
-version = "0.3.2"
+version = "1.0.0"
 dependencies = [
  "vst3-host",
 ]

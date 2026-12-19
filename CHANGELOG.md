@@ -5,6 +5,20 @@ Release binaries are published by CI on GitHub Releases when a version
 tag is pushed; the notes there are generated from the commit history
 since the previous tag.
 
+## [1.0.0] - 2026-12-19
+
+### Breaking changes
+
+- Removed the sfizz and fluidsynth audio renderers. Decent Sampler
+  via the VST3 helper (`--impl vst`, `rsn-vst-render`) is now the
+  only renderer, and the shipped default config
+  (`examples/reson8-global-config.toml`) is Decent-Sampler-only:
+  install Decent Sampler yourself (`scripts/setup-decent-sampler.sh`)
+  and adjust paths. Passing `--impl sfizz|fluidsynth` (or an
+  `.sfz`/`.sf2` font) is now a coded exit-2 error.
+- CI no longer installs fluidsynth/GM soundfonts; it installs
+  Decent Sampler 1.48.0 so the VST tests run instead of skipping.
+
 ## [0.3.2] - 2026-12-19
 
 ### Added

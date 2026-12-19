@@ -10,12 +10,12 @@
 //!
 //! ```toml
 //! [defaults]
-//! soundfont = "/path/to/default.sfz"
-//! impl = "sfizz"            # or "fluidsynth"
+//! soundfont = "/path/to/decentsampler.vst3"
+//! impl = "vst"
 //!
 //! [instruments.piano]
-//! impl = "sfizz"
-//! soundfont = "/path/to/piano.sfz"
+//! impl = "vst"
+//! soundfont = "/path/to/decentsampler.vst3"
 //!
 //! [parts]
 //! ins = "piano"             # part id -> reusable instrument profile

@@ -3,8 +3,8 @@ use std::process::{Command, Output};
 
 fn bin() -> &'static str { env!("CARGO_BIN_EXE_rsn") }
 
-fn run(args: &[&str]) -> Output { Command::new(bin()).args(args).env("RSN_CONFIG", "").output().unwrap() }
-fn run_p(args: &[String]) -> Output { Command::new(bin()).args(args).env("RSN_CONFIG", "").output().unwrap() }
+fn run(args: &[&str]) -> Output { let mut c = Command::new(bin()); c.args(args); in_engine_cmd(c).output().unwrap() }
+fn run_p(args: &[String]) -> Output { let mut c = Command::new(bin()); c.args(args); in_engine_cmd(c).output().unwrap() }
 
 fn tmpdir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("rsn-audio-stems-{}-{}", std::process::id(), name));
@@ -13,27 +13,66 @@ fn tmpdir(name: &str) -> PathBuf {
     d
 }
 
-fn fluidsynth_on_path() -> bool {
-    if let Ok(p) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&p) {
-            let c = dir.join("fluidsynth");
-            if c.is_file() { return true; }
-        }
+fn vst_helper() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("RSN_VST_RENDER") {
+        let pb = PathBuf::from(&p);
+        if pb.is_file() { return Some(pb); }
     }
-    false
-}
-
-fn test_soundfont() -> Option<PathBuf> {
-    if !fluidsynth_on_path() { return None; }
-    if let Ok(p) = std::env::var("RSN_TEST_SOUNDFONT") {
+    if let Some(p) = option_env!("CARGO_BIN_EXE_rsn-vst-render") {
         let pb = PathBuf::from(p);
         if pb.is_file() { return Some(pb); }
     }
-    for cand in ["/usr/share/soundfonts/FluidR3_GM.sf2", "/usr/share/soundfonts/FluidR3_GS.sf2"] {
-        let pb = PathBuf::from(cand);
-        if pb.is_file() { return Some(pb); }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+            let cand = dir.join(exe_name);
+            if cand.is_file() { return Some(cand); }
+            if let Some(parent) = dir.parent() {
+                let cand = parent.join(exe_name);
+                if cand.is_file() { return Some(cand); }
+            }
+        }
+    }
+    {
+        let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+        let cand = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("debug").join(exe_name);
+        if cand.is_file() { return Some(cand); }
+    }
+    let rsn_bin = PathBuf::from(bin());
+    if let Some(dir) = rsn_bin.parent() {
+        let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+        let cand = dir.join(exe_name);
+        if cand.is_file() { return Some(cand); }
+    }
+    if let Ok(p) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&p) {
+            let cand = dir.join("rsn-vst-render");
+            if cand.is_file() { return Some(cand); }
+        }
     }
     None
+}
+
+fn in_engine_cmd(mut cmd: Command) -> Command {
+    cmd.env("RSN_CONFIG", "");
+    match vst_helper() {
+        Some(h) => { cmd.env("RSN_VST_RENDER", h); }
+        None => { cmd.env_remove("RSN_VST_RENDER"); }
+    }
+    cmd
+}
+
+/// VST3 plugin for rendering tests, only when the rsn-vst-render
+/// helper is also available (engine-side VST works in default builds
+/// via helper discovery, so this is a runtime guard, not a cfg gate).
+fn test_plugin() -> Option<PathBuf> {
+    vst_helper()?;
+    if let Ok(p) = std::env::var("RSN_TEST_VST3") {
+        let pb = PathBuf::from(p);
+        if pb.exists() { return Some(pb); }
+    }
+    let pb = PathBuf::from("/usr/lib/vst3/sfizz.vst3");
+    if pb.exists() { Some(pb) } else { None }
 }
 
 fn examples_dir() -> Option<PathBuf> {
@@ -140,8 +179,8 @@ const PIANO_2STAFF: &str = "rsn 1.0\nkey C time 3/4 tempo 100\npart pno \"Piano\
 
 #[test]
 fn stems_one_part_matches_mix_and_is_deterministic() {
-    let Some(sf) = test_soundfont() else {
-        eprintln!("SKIP stems_one_part: no fluidsynth/.sf2 available (set RSN_TEST_SOUNDFONT)");
+    let Some(sf) = test_plugin() else {
+        eprintln!("SKIP stems_one_part: no sfizz.vst3 plugin / rsn-vst-render helper available");
         return;
     };
     let dir = tmpdir("onepart");
@@ -151,12 +190,12 @@ fn stems_one_part_matches_mix_and_is_deterministic() {
 
     // Mix render.
     let mix = dir.join("mix.wav");
-    let o = run(&["audio", src.to_str().unwrap(), "-o", mix.to_str().unwrap(), "--soundfont", sf_s]);
+    let o = run(&["audio", src.to_str().unwrap(), "-o", mix.to_str().unwrap(), "--soundfont", sf_s, "--impl", "vst"]);
     assert!(o.status.success(), "mix render failed: {}", String::from_utf8_lossy(&o.stderr));
 
     // Stems render: 1 part -> 1 stem.
     let sdir = dir.join("stems");
-    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir.to_str().unwrap(), "--soundfont", sf_s]);
+    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir.to_str().unwrap(), "--soundfont", sf_s, "--impl", "vst"]);
     assert!(o.status.success(), "stems render failed: {} {}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let stems = parse_manifest(&o.stdout);
     assert_eq!(stems.len(), 1, "expected 1 stem, manifest: {}", String::from_utf8_lossy(&o.stdout));
@@ -171,15 +210,15 @@ fn stems_one_part_matches_mix_and_is_deterministic() {
 
     // Determinism: a second stems run produces identical WAV bytes.
     let sdir2 = dir.join("stems2");
-    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir2.to_str().unwrap(), "--soundfont", sf_s]);
+    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir2.to_str().unwrap(), "--soundfont", sf_s, "--impl", "vst"]);
     assert!(o.status.success(), "stems rerun failed: {}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(std::fs::read(sdir.join("main.wav")).unwrap(), std::fs::read(sdir2.join("main.wav")).unwrap(), "stem WAVs differ between runs (non-deterministic renderer?)");
 }
 
 #[test]
 fn stems_two_parts() {
-    let Some(sf) = test_soundfont() else {
-        eprintln!("SKIP stems_two_parts: no fluidsynth/.sf2 available (set RSN_TEST_SOUNDFONT)");
+    let Some(sf) = test_plugin() else {
+        eprintln!("SKIP stems_two_parts: no sfizz.vst3 plugin / rsn-vst-render helper available");
         return;
     };
     let dir = tmpdir("twoparts");
@@ -193,7 +232,7 @@ fn stems_two_parts() {
     };
     let sf_s = sf.to_str().unwrap();
     let sdir = dir.join("stems");
-    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir.to_str().unwrap(), "--soundfont", sf_s]);
+    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir.to_str().unwrap(), "--soundfont", sf_s, "--impl", "vst"]);
     assert!(o.status.success(), "stems render failed: {} {}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let stems = parse_manifest(&o.stdout);
     assert_eq!(stems.len(), 2, "expected 2 stems, manifest: {}", String::from_utf8_lossy(&o.stdout));
@@ -212,8 +251,8 @@ fn stems_two_parts() {
 
 #[test]
 fn stems_by_staff() {
-    let Some(sf) = test_soundfont() else {
-        eprintln!("SKIP stems_by_staff: no fluidsynth/.sf2 available (set RSN_TEST_SOUNDFONT)");
+    let Some(sf) = test_plugin() else {
+        eprintln!("SKIP stems_by_staff: no sfizz.vst3 plugin / rsn-vst-render helper available");
         return;
     };
     let dir = tmpdir("bystaff");
@@ -223,7 +262,7 @@ fn stems_by_staff() {
 
     // By part: the 2-stave piano is one stem.
     let sdir = dir.join("bypart");
-    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir.to_str().unwrap(), "--soundfont", sf_s]);
+    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir.to_str().unwrap(), "--soundfont", sf_s, "--impl", "vst"]);
     assert!(o.status.success(), "by-part render failed: {}", String::from_utf8_lossy(&o.stderr));
     let stems = parse_manifest(&o.stdout);
     assert_eq!(stems.len(), 1);
@@ -231,7 +270,7 @@ fn stems_by_staff() {
 
     // By staff: one stem per staff, counts summing to the mix total.
     let sdir = dir.join("bystaff");
-    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir.to_str().unwrap(), "--soundfont", sf_s, "--by-staff"]);
+    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", sdir.to_str().unwrap(), "--soundfont", sf_s, "--impl", "vst", "--by-staff"]);
     assert!(o.status.success(), "by-staff render failed: {}", String::from_utf8_lossy(&o.stderr));
     let stems = parse_manifest(&o.stdout);
     assert_eq!(stems.len(), 2, "manifest: {}", String::from_utf8_lossy(&o.stdout));
@@ -249,7 +288,7 @@ fn stems_errors() {
     let src = dir.join("one.rsn");
     std::fs::write(&src, ONE_PART).unwrap();
     let src_s = src.to_str().unwrap();
-    let sf = test_soundfont().map(|p| p.to_str().unwrap().to_string()).unwrap_or_else(|| "/nonexistent.sf2".to_string());
+    let sf = test_plugin().map(|p| p.to_str().unwrap().to_string()).unwrap_or_else(|| "/nonexistent.vst3".to_string());
 
     // --stems-dir without --soundfont: exit 2 naming --soundfont.
     let sdir = dir.join("nostemsfont");
@@ -293,4 +332,15 @@ fn stems_errors() {
     ]);
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("--by-staff"), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+
+    // Removed renderers: exit 2 naming only 'vst' as the choice.
+    for bad in ["sfizz", "fluidsynth"] {
+        let o = run_p(&vec![
+            "audio".into(), src_s.into(), "--stems-dir".into(), dir.join(format!("badimpl{}", bad)).to_str().unwrap().into(),
+            "--soundfont".into(), "/nonexistent.vst3".into(), "--impl".into(), bad.into(),
+        ]);
+        assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        assert!(err.contains("--impl") && err.contains(bad) && err.contains("choose from 'vst'"), "error must name --impl, value and 'vst' choice: {}", err);
+    }
 }

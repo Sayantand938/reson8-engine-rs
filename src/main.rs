@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth|vst] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth|vst] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]\n  rsn renumber <input.rsn> [-o out.rsn]\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont plugin.vst3] [--impl vst] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl vst] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]\n  rsn renumber <input.rsn> [-o out.rsn]\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>,bool){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None; let mut realize_chords=false;
@@ -240,9 +240,9 @@ fn run_pdf(args: &[String]) -> i32 {
     0
 }
 
-enum Rend { Sfizz(std::path::PathBuf), Fluid(std::path::PathBuf), Vst(std::path::PathBuf, Option<String>) }
+enum Rend { Vst(std::path::PathBuf, Option<String>) }
 fn rend_name(r: &Rend) -> String {
-    match r { Rend::Sfizz(p) | Rend::Fluid(p) | Rend::Vst(p, _) => p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
+    match r { Rend::Vst(p, _) => p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
 }
 struct StemRenderOpts {
     default_sf: Option<String>,
@@ -268,10 +268,10 @@ fn header_val(fields: &std::collections::HashMap<String, String>, key: &str) -> 
 }
 
 fn valid_impl(v: &str, ctx: &str) -> Result<String, (i32, String)> {
-    if v == "sfizz" || v == "fluidsynth" || v == "vst" {
+    if v == "vst" {
         Ok(v.to_string())
     } else {
-        Err((2, format!("rsn audio: {}: invalid impl {:?} (choose from 'sfizz', 'fluidsynth', 'vst')", ctx, v)))
+        Err((2, format!("rsn audio: {}: invalid impl {:?} (choose from 'vst'; sfizz/fluidsynth rendering was removed — use Decent Sampler via --impl vst)", ctx, v)))
     }
 }
 
@@ -345,7 +345,7 @@ fn resolve_stem_font_impl(
     let font = match font {
         Some(f) => f,
         None => {
-            return Err((2, "rsn audio: --soundfont <file.sfz|file.sf2|plugin.vst3> is required to render audio (or set audio.soundfont in the RSN header, or defaults.soundfont/parts in ~/.config/reson8/config.toml; see --config)".to_string()))
+            return Err((2, "rsn audio: --soundfont <plugin.vst3> is required to render audio (or set audio.soundfont in the RSN header, or defaults.soundfont/parts in ~/.config/reson8/config.toml; see --config)".to_string()))
         }
     };
     let header_instrument_impl = if font_src == "header-instrument" {
@@ -369,7 +369,8 @@ fn resolve_stem_font_impl(
         .or_else(|| header_val(fields, &format!("audio.{}.impl", part)))
         .or_else(|| header_instrument_impl)
         .or_else(|| opts.impl_arg.clone())
-        .or_else(|| cfg_instrument_impl);
+        .or_else(|| cfg_instrument_impl)
+        .or_else(|| cfg.and_then(|c| c.defaults_impl()));
     let impl_resolved = match impl_found {
         Some(v) => Some(valid_impl(&v, &format!("audio config for part {:?}", part))?),
         None => None,
@@ -426,44 +427,26 @@ fn find_vst_helper() -> Option<std::path::PathBuf> {
     which(exe_name)
 }
 fn resolve_renderer(impl_arg: Option<&str>, sf: &str, preset: Option<&str>) -> Result<Rend, (i32, String)> {
+    if let Some(v) = impl_arg {
+        if v != "vst" {
+            return Err((2, format!("rsn audio: invalid impl {:?} (choose from 'vst'; sfizz/fluidsynth rendering was removed — use Decent Sampler via --impl vst)", v)));
+        }
+    }
     if impl_arg == Some("vst") || (impl_arg.is_none() && sf.to_lowercase().ends_with(".vst3")) {
         return match find_vst_helper() {
             Some(p) => Ok(Rend::Vst(p, preset.map(|s| s.to_string()))),
             None => Err((1, "rsn audio: VST rendering needs the rsn-vst-render helper (build rsn with --features vst, put rsn-vst-render next to the rsn binary or on PATH, or set RSN_VST_RENDER)".to_string())),
         };
     }
-    let want_sfizz = match impl_arg {
-        Some("sfizz") => true,
-        Some("fluidsynth") => false,
-        _ => sf.to_lowercase().ends_with(".sfz"),
-    };
-    if want_sfizz {
-        match which("sfizz_render").or_else(|| which("sfizz")) {
-            Some(p) => Ok(Rend::Sfizz(p)),
-            None => Err((1, "rsn audio: sfizz_render not found on PATH; install sfizz_render (or fluidsynth with an .sf2 soundfont) to render audio".to_string())),
-        }
-    } else if sf.to_lowercase().ends_with(".sf2") || impl_arg == Some("fluidsynth") {
-        match which("fluidsynth") {
-            Some(p) => Ok(Rend::Fluid(p)),
-            None => Err((1, "rsn audio: fluidsynth not found on PATH; install fluidsynth to render audio".to_string())),
-        }
+    let lower = sf.to_lowercase();
+    if lower.ends_with(".sfz") || lower.ends_with(".sf2") || lower.ends_with(".vst3") {
+        Err((2, format!("rsn audio: only .vst3 plugins are supported now (sfizz/fluidsynth rendering was removed — use Decent Sampler via --impl vst with a .vst3 plugin); got soundfont {:?}", sf)))
     } else {
-        Err((2, format!("rsn audio: cannot infer a renderer for soundfont {:?}; pass --impl sfizz (for .sfz), --impl fluidsynth (for .sf2), or --impl vst (for .vst3)", sf)))
+        Err((2, format!("rsn audio: cannot infer a renderer for soundfont {:?}; only .vst3 plugins are supported now — pass --impl vst with a .vst3 plugin (sfizz/fluidsynth rendering was removed)", sf)))
     }
 }
 fn render_wav(rend: &Rend, sf: &str, mid_path: &std::path::Path, outpath: &std::path::Path) -> std::io::Result<std::process::Output> {
     match rend {
-        Rend::Sfizz(bin) => std::process::Command::new(bin)
-            .arg("--sfz").arg(sf)
-            .arg("--midi").arg(mid_path)
-            .arg("--wav").arg(outpath)
-            .output(),
-        Rend::Fluid(bin) => std::process::Command::new(bin)
-            .arg("-ni")
-            .arg("-F").arg(outpath)
-            .arg(sf)
-            .arg(mid_path)
-            .output(),
         Rend::Vst(bin, preset) => {
             let mut cmd = std::process::Command::new(bin);
             cmd.arg("--plugin").arg(sf)
@@ -530,8 +513,8 @@ fn run_audio(args: &[String]) -> i32 {
     if pos.len() > 1 { eprintln!("rsn audio: error: unrecognized arguments: {}", pos[1..].join(" ")); return 2; }
     let input = pos[0].clone();
     if let Some(im) = &impl_arg {
-        if im != "sfizz" && im != "fluidsynth" && im != "vst" {
-            eprintln!("rsn audio: error: argument --impl: invalid choice: '{}' (choose from 'sfizz', 'fluidsynth', 'vst')", im);
+        if im != "vst" {
+            eprintln!("rsn audio: error: argument --impl: invalid choice: '{}' (choose from 'vst'; sfizz/fluidsynth rendering was removed — use Decent Sampler via --impl vst)", im);
             return 2;
         }
     }
@@ -554,8 +537,8 @@ fn run_audio(args: &[String]) -> i32 {
     for raw in &impl_overrides_raw {
         match raw.split_once('=') {
             Some((part, eng)) if !part.is_empty() && !eng.is_empty() => {
-                if eng != "sfizz" && eng != "fluidsynth" && eng != "vst" {
-                    eprintln!("rsn audio: error: argument --impl-for: invalid choice: '{}' (choose from 'sfizz', 'fluidsynth', 'vst')", eng);
+                if eng != "vst" {
+                    eprintln!("rsn audio: error: argument --impl-for: invalid choice: '{}' (choose from 'vst'; sfizz/fluidsynth rendering was removed — use Decent Sampler via --impl vst)", eng);
                     return 2;
                 }
                 impl_overrides.push((part.to_string(), eng.to_string()));
@@ -627,13 +610,14 @@ fn run_audio(args: &[String]) -> i32 {
     {
         Some(s) => s,
         None => {
-            eprintln!("rsn audio: --soundfont <file.sfz|file.sf2> is required to render audio (no default soundfont is bundled; or set audio.soundfont in the RSN header or defaults.soundfont in ~/.config/reson8/config.toml, see --config); binaries on PATH: sfizz_render={}, fluidsynth={}",
-                which("sfizz_render").is_some(), which("fluidsynth").is_some());
+            eprintln!("rsn audio: --soundfont <plugin.vst3> is required to render audio (no default plugin is bundled; or set audio.soundfont in the RSN header or defaults.soundfont in ~/.config/reson8/config.toml, see --config); rsn-vst-render helper available: {}",
+                find_vst_helper().is_some());
             return 2;
         }
     };
     let base_impl: Option<String> = match impl_arg.clone()
         .or_else(|| header_val(&fields, "audio.impl"))
+        .or_else(|| config.as_ref().and_then(|c| c.defaults_impl()))
     {
         Some(v) => match valid_impl(&v, "audio.impl") {
             Ok(x) => Some(x),
@@ -1239,8 +1223,8 @@ fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpt
         }
     }
     if let Some(im) = &impl_arg {
-        if im != "sfizz" && im != "fluidsynth" && im != "vst" {
-            eprintln!("rsn {}: error: argument --impl: invalid choice: '{}' (choose from 'sfizz', 'fluidsynth', 'vst')", cmd, im);
+        if im != "vst" {
+            eprintln!("rsn {}: error: argument --impl: invalid choice: '{}' (choose from 'vst'; sfizz/fluidsynth rendering was removed — use Decent Sampler via --impl vst)", cmd, im);
             return Err(2);
         }
     }
@@ -1257,9 +1241,13 @@ fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpt
     let mut impl_overrides: Vec<(String, String)> = vec![];
     for raw in &impl_for_raw {
         match raw.split_once('=') {
-            Some((part, eng)) if !part.is_empty() && (eng == "sfizz" || eng == "fluidsynth" || eng == "vst") => impl_overrides.push((part.to_string(), eng.to_string())),
+            Some((part, eng)) if !part.is_empty() && !eng.is_empty() && eng == "vst" => impl_overrides.push((part.to_string(), eng.to_string())),
+            Some((part, eng)) if !part.is_empty() && !eng.is_empty() => {
+                eprintln!("rsn {}: error: argument --impl-for: invalid choice: '{}' (choose from 'vst'; sfizz/fluidsynth rendering was removed — use Decent Sampler via --impl vst)", cmd, eng);
+                return Err(2);
+            }
             _ => {
-                eprintln!("rsn {}: error: argument --impl-for: expected PART=ENGINE (sfizz|fluidsynth|vst), got {:?}", cmd, raw);
+                eprintln!("rsn {}: error: argument --impl-for: expected PART=ENGINE, got {:?}", cmd, raw);
                 return Err(2);
             }
         }

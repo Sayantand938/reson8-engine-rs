@@ -50,8 +50,9 @@ Ordered by impact. Checked-off items need a listen/test, not just code.
 - [ ] Salamander piano in Decent Sampler: _samplePath to the .sfz
       loads silently (verified); either write an SFZ->dspreset
       converter script or accept Mum's Upright as the Decent piano.
-- [ ] sfizz/fluidsynth remain dormant fallbacks in the engine
-      (decided); keep them out of all default profiles/configs.
+- [x] sfizz/fluidsynth renderers removed from the engine (1.0.0);
+      Decent Sampler via VST is the only renderer, shipped default
+      config is Decent-only. Passing sfizz/fluidsynth errors exit 2.
 
 ### Public release (see P0–P2 below, still open)
 

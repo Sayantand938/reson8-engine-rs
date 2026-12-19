@@ -4,6 +4,56 @@ use rsn::convert::Converter;
 
 fn bin() -> &'static str { env!("CARGO_BIN_EXE_rsn") }
 
+fn vst_helper() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("RSN_VST_RENDER") {
+        let pb = PathBuf::from(&p);
+        if pb.is_file() { return Some(pb); }
+    }
+    if let Some(p) = option_env!("CARGO_BIN_EXE_rsn-vst-render") {
+        let pb = PathBuf::from(p);
+        if pb.is_file() { return Some(pb); }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+            let cand = dir.join(exe_name);
+            if cand.is_file() { return Some(cand); }
+            if let Some(parent) = dir.parent() {
+                let cand = parent.join(exe_name);
+                if cand.is_file() { return Some(cand); }
+            }
+        }
+    }
+    {
+        let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+        let cand = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("debug").join(exe_name);
+        if cand.is_file() { return Some(cand); }
+    }
+    let rsn_bin = PathBuf::from(bin());
+    if let Some(dir) = rsn_bin.parent() {
+        let exe_name = if cfg!(windows) { "rsn-vst-render.exe" } else { "rsn-vst-render" };
+        let cand = dir.join(exe_name);
+        if cand.is_file() { return Some(cand); }
+    }
+    if let Ok(p) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&p) {
+            let cand = dir.join("rsn-vst-render");
+            if cand.is_file() { return Some(cand); }
+        }
+    }
+    None
+}
+
+fn test_plugin() -> Option<PathBuf> {
+    vst_helper()?;
+    if let Ok(p) = std::env::var("RSN_TEST_VST3") {
+        let pb = PathBuf::from(p);
+        if pb.exists() { return Some(pb); }
+    }
+    let pb = PathBuf::from("/usr/lib/vst3/sfizz.vst3");
+    if pb.exists() { Some(pb) } else { None }
+}
+
 fn tmpdir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("rsn-realize-{}-{}", std::process::id(), name));
     let _ = std::fs::remove_dir_all(&d);
@@ -121,23 +171,22 @@ fn realize_chords_twinkle_delta_and_golden_off() {
 }
 
 #[test]
-fn realize_chords_audio_stem_fluidsynth() {
-    // Guarded like tests/audio_stems.rs: only when fluidsynth + a GM
-    // soundfont are present. Duration renders are a few seconds.
-    let sf = ["/usr/share/soundfonts/FluidR3_GM.sf2", "/usr/share/soundfonts/FluidR3_GS.sf2"]
-        .iter().map(PathBuf::from).find(|p| p.is_file());
-    let fluid = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join("fluidsynth").is_file())).unwrap_or(false);
-    let Some(sf) = sf.filter(|_| fluid) else {
-        eprintln!("SKIP audio realize stem: fluidsynth/GM soundfont not available");
+fn realize_chords_audio_stem_vst() {
+    // Guarded like tests/audio_stems.rs: only when the sfizz.vst3
+    // plugin and rsn-vst-render helper are present (runtime guard,
+    // works in default builds via helper discovery; renders take secs).
+    let Some(sf) = test_plugin() else {
+        eprintln!("SKIP audio realize stem: sfizz.vst3 plugin / rsn-vst-render helper not available");
         return;
     };
+    let helper = vst_helper().unwrap();
     let dir = tmpdir("audio");
     let src = dir.join("t.rsn");
     std::fs::write(&src, SYNTH).unwrap();
     let stems = dir.join("stems");
-    let o = Command::new(bin()).args(["audio"]).arg(&src)
+    let o = Command::new(bin()).args(["audio"]).arg(&src).env("RSN_VST_RENDER", &helper)
         .args(["--realize-chords", "--stems-dir"]).arg(&stems)
-        .args(["--soundfont"]).arg(&sf).args(["--impl", "fluidsynth"])
+        .args(["--soundfont"]).arg(&sf).args(["--impl", "vst"])
         .output().unwrap();
     assert!(o.status.success(), "audio stems failed: {}", String::from_utf8_lossy(&o.stderr));
     let stdout = String::from_utf8_lossy(&o.stdout);
@@ -148,9 +197,9 @@ fn realize_chords_audio_stem_fluidsynth() {
     assert!(bytes.len() > 10_000 && &bytes[0..4] == b"RIFF", "vocal-chords.wav too small/not WAV: {} bytes", bytes.len());
     // Flag off: no chords stem.
     let stems_off = dir.join("stems-off");
-    let o = Command::new(bin()).args(["audio"]).arg(&src)
+    let o = Command::new(bin()).args(["audio"]).arg(&src).env("RSN_VST_RENDER", &helper)
         .args(["--stems-dir"]).arg(&stems_off)
-        .args(["--soundfont"]).arg(&sf).args(["--impl", "fluidsynth"])
+        .args(["--soundfont"]).arg(&sf).args(["--impl", "vst"])
         .output().unwrap();
     assert!(o.status.success(), "audio stems (off) failed: {}", String::from_utf8_lossy(&o.stderr));
     assert!(!stems_off.join("vocal-chords.wav").exists());

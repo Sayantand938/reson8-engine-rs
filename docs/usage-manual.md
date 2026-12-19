@@ -1,8 +1,9 @@
 # `rsn` operator manual
 
 The single Rust binary `rsn` is the whole toolchain: ABC conversion, MIDI
-compilation/checking, LilyPond/PDF sheet music, audio rendering (sfizz or
-fluidsynth), SheetSage2 transcription, and the chained pipeline. The format
+compilation/checking, LilyPond/PDF sheet music, audio rendering (Decent
+Sampler via VST3 — the only renderer), SheetSage2 transcription, and the
+chained pipeline. The format
 it reads and writes is RSN 1.0 — see `docs/spec/01-overview-and-index.md`
 (index) or `docs/RSN-1.0-spec.md` (whole spec in one file). This manual
 covers only operating the binary; per-subcommand behaviour details are in
@@ -17,7 +18,8 @@ the thin guides `docs/rsn2midi.md`, `docs/abc2rsn.md` and `docs/rsn2ly.md`.
 
 ```bash
 cd ~/Projects/reson8-engine-rs
-cargo build --release            # the binary uses only the Rust standard library
+cargo build --release --features vst   # audio rendering needs the vst feature
+                                         # (builds the rsn-vst-render helper)
 export RSN="$PWD/target/release/rsn"
 "$RSN" --help
 ```
@@ -35,9 +37,9 @@ USAGE:
   rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]
   rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]
   rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]
-  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth|vst] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]
+  rsn audio <input.rsn> [-o out.wav] [--soundfont plugin.vst3] [--impl vst] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]
   rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]
-  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth|vst] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]
+  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl vst] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]
   rsn renumber <input.rsn> [-o out.rsn]
 ```
 
@@ -51,8 +53,8 @@ Verified against the binary (no other codes are produced):
 | Code | Meaning | Examples |
 | --- | --- | --- |
 | 0 | Success (including `--help`) | a conversion/check/render that wrote its output; `--check` on a valid file |
-| 1 | Content or external-tool failure | RSN validation errors (`<file>:<line>:<col> error RSN-E…` on stderr); warnings use the same `RSN-W…` format and do not fail the run; `lilypond` not on PATH for `pdf`; LilyPond or audio renderer subprocess failed; renderer binary (`sfizz_render`/`fluidsynth`) not on PATH; `abc` found no tunes (or none with the `--tune` number); transcribe/pipeline preflight failures (missing SheetSage2 checkout/runner, Python, or audio file — reported as a numbered list); pipeline stage failure; refusing to overwrite a differing existing file without `--force` |
-| 2 | Usage or I/O error | no subcommand; unknown subcommand (including `--version`); missing input or missing `--slug`; a flag missing its value; an invalid choice for `--paper` / `--impl` / `--stem-names`; `--soundfont` not supplied to `rsn audio` (no soundfont is bundled); incompatible flag combinations (see `audio`); input/output file could not be read or written |
+| 1 | Content or external-tool failure | RSN validation errors (`<file>:<line>:<col> error RSN-E…` on stderr); warnings use the same `RSN-W…` format and do not fail the run; `lilypond` not on PATH for `pdf`; LilyPond or audio renderer subprocess failed; renderer helper (`rsn-vst-render`) or `.vst3` plugin not found; `abc` found no tunes (or none with the `--tune` number); transcribe/pipeline preflight failures (missing SheetSage2 checkout/runner, Python, or audio file — reported as a numbered list); pipeline stage failure; refusing to overwrite a differing existing file without `--force` |
+| 2 | Usage or I/O error | no subcommand; unknown subcommand; missing input or missing `--slug`; a flag missing its value; an invalid choice for `--paper` / `--impl` / `--stem-names`; `--soundfont` not supplied to `rsn audio` (no soundfont is bundled); incompatible flag combinations (see `audio`); input/output file could not be read or written |
 
 Two parser quirks worth knowing: `midi` and `abc` take the first positional
 argument as the input and do not reject unknown `--flags` (such a flag is
@@ -154,34 +156,36 @@ $RSN pdf song.rsn -o out.pdf --png --paper letter
 ## `rsn audio` — render WAV, optionally per-part/per-staff stems
 
 ```bash
-$RSN audio song.rsn -o mix.wav --soundfont fonts/piano.sf2
-$RSN audio song.rsn --stems-dir stems --soundfont font.sfz
-$RSN audio song.rsn --stems-dir stems --by-staff --soundfont font.sfz
-$RSN audio song.rsn --stems-dir stems --soundfont font.sf2 --soundfont-for bass=other.sf2 --realize-chords
+$RSN audio song.rsn -o mix.wav --soundfont ~/.vst3/DecentSampler.vst3 --impl vst
+$RSN audio song.rsn --stems-dir stems --soundfont ~/.vst3/DecentSampler.vst3 --impl vst
+$RSN audio song.rsn --stems-dir stems --by-staff --soundfont ~/.vst3/DecentSampler.vst3 --impl vst
+$RSN audio song.rsn --stems-dir stems --soundfont ~/.vst3/DecentSampler.vst3 --impl vst --soundfont-for bass=~/.vst3/DecentSampler.vst3 --realize-chords
 $RSN audio song.rsn --stems-dir stems --realize-chords --mix-out final.wav
 ```
 
-- `--soundfont <file.sfz|file.sf2>` has no bundled default (nothing is
-  bundled), but it no longer has to come from the command line: the font
-  (and engine) for each part resolve through layers (§"Audio config"
-  below). If no layer supplies a font, the command exits 2 naming
-  `--soundfont` and reports which renderer binaries are on PATH. A
-  nonexistent soundfont file also exits 2.
-- `--impl sfizz|fluidsynth|vst` picks the renderer; otherwise it is
-  inferred from the extension: `.sfz` → `sfizz_render` (falling back to
-  `sfizz`) on PATH, `.sf2` → `fluidsynth` on PATH, `.vst3` → the
-  `rsn-vst-render` helper (see below). A missing renderer binary exits 1;
-  a soundfont whose renderer cannot be inferred exits 2 (pass `--impl`).
-- **VST (`--impl vst`, requires a `--features vst` build):** the
-  `--soundfont` is a `.vst3` plugin bundle, rendered headlessly by the
-  sibling `rsn-vst-render` helper (found next to the `rsn` binary, on
-  PATH, or via `$RSN_VST_RENDER`). It feeds the stem MIDI to the plugin
-  in blocks at 48 kHz and writes 16-bit WAV, like the other renderers,
-  so stems and `--mix-out` work unchanged. A plugin preset/state can be
-  supplied per instrument with `preset = "<path>"` in a global-config
-  instrument profile (or `audio.<part>.preset` in the RSN header);
-  `.vstpreset` files and raw plugin state files are both accepted.
-  sfizz/fluidsynth remain supported as fallbacks.
+- `--soundfont <file.vst3>` has no bundled default (nothing is
+  bundled), but it no longer has to come from the command line: the
+  plugin (and engine) for each part resolve through layers (§"Audio
+  config" below). If no layer supplies a font, the command exits 2
+  naming `--soundfont`. A nonexistent plugin file also exits 2.
+- **Decent Sampler via VST is the only renderer.** `--impl vst` is the
+  only accepted engine: the `--soundfont` is a `.vst3` plugin bundle
+  (on this machine `~/.vst3/DecentSampler.vst3`), rendered headlessly
+  by the sibling `rsn-vst-render` helper (see below; requires a
+  `--features vst` build). Passing `--impl sfizz` or `--impl
+  fluidsynth` now errors (exit 2): both renderers were removed, and
+  `rsn` no longer invokes `sfizz_render` or `fluidsynth`. SFZ/SF2
+  libraries are not rendered directly any more — load them inside
+  Decent Sampler via preset states (§"Decent Sampler (VST) setup"
+  below). A missing helper/plugin exits 1; a `--soundfont` that is
+  not a `.vst3` bundle exits 2.
+- **VST details:** the helper feeds the stem MIDI to the plugin in
+  blocks at 48 kHz and writes 16-bit WAV, so stems and `--mix-out`
+  work unchanged. It is found next to the `rsn` binary, on PATH, or
+  via `$RSN_VST_RENDER`. A plugin preset/state can be supplied per
+  instrument with `preset = "<path>"` in a global-config instrument
+  profile (or `audio.<part>.preset` in the RSN header); `.vstpreset`
+  files and raw plugin state files are both accepted.
   The default output without `-o` is `<input-stem>.wav`.
 - `--realize-chords` behaves as for `midi`, including any `midi.gchord`
   pattern.
@@ -198,8 +202,9 @@ $RSN audio song.rsn --stems-dir stems --realize-chords --mix-out final.wav
   `--soundfont-for`, `--impl-for` or `--gain-for` without
   `--stems-dir`; `--mix-out` without `--stems-dir`;
   `--stem-names part-id` with `--by-staff`.
-- `--impl-for PART=ENGINE` (repeatable) picks the renderer
-  (`sfizz|fluidsynth`) for one part; `--gain-for PART=GAIN`
+- `--impl-for PART=ENGINE` (repeatable) picks the renderer for one
+  part (`vst` — the only renderer; the removed engines error exit 2);
+  `--gain-for PART=GAIN`
   (repeatable, non-negative number) sets one part's linear gain for the
   integrated mix. Unknown parts exit 2 like `--soundfont-for`.
 - `--mix-out FILE` (only with `--stems-dir`) mixes the just-rendered
@@ -225,7 +230,7 @@ gain) resolves highest-precedence first:
    exist exits 2, naming it.
 3. Global config file `[parts]` mapping part id -> instrument profile,
    then `[defaults]`.
-4. Inference from the soundfont extension (`.sfz`/`.sf2`).
+4. Inference from the plugin extension (`.vst3` → `vst`).
 
 The global config lives at `$XDG_CONFIG_HOME/reson8/config.toml`
 (default `~/.config/reson8/config.toml`), is selected explicitly with
@@ -235,12 +240,14 @@ strings; `~/` expands to `$HOME`):
 
 ```toml
 [defaults]
-impl = "sfizz"
-soundfont = "~/.local/share/sfz-libraries/Shinyguitar-fixed/Programs/main.sfz"
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/mg-soft-nylon/mg-soft-nylon-state.bin"
 
 [instruments.piano]
-impl = "sfizz"
-soundfont = "~/.local/share/sfz-libraries/SalamanderGrandPianoV3_44.1khz16bit/SalamanderGrandPianoV3.sfz"
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/SalamanderGrandPianoV3_44.1khz16bit/salamander-state.bin"
 
 [parts]
 ins = "piano"
@@ -304,7 +311,7 @@ $RSN transcribe song.wav --slug my-song --max-seconds 60 --threads 4 --force
 ## `rsn pipeline` — transcribe to finished renders in one pass
 
 ```bash
-$RSN pipeline song.wav --slug my-song --soundfont fonts/piano.sf2
+$RSN pipeline song.wav --slug my-song --soundfont ~/.vst3/DecentSampler.vst3 --impl vst
 $RSN pipeline song.wav --slug my-song --skip-pdf --skip-audio   # abc + rsn + midi only
 ```
 
@@ -313,8 +320,8 @@ Takes all `transcribe` flags (same defaults and overwrite guard), plus:
 - `--skip-pdf` / `--skip-audio` skip those stages. The PDF stage is also
   skipped (with a warning, not a failure) when `lilypond` is not on PATH,
   and the audio stage is skipped (warning) when no `--soundfont` is given.
-- `--soundfont PATH`, repeated `--soundfont-for PART=PATH`, `--impl
-  sfizz|fluidsynth` and `--by-staff` configure the audio stage, which
+- `--soundfont PATH` (a `.vst3` bundle), repeated `--soundfont-for PART=PATH`, `--impl
+  vst` (the only renderer) and `--by-staff` configure the audio stage, which
   renders per-part stems into `<slug>/audio/` exactly as
   `rsn audio --stems-dir` would.
 - Stages print as `[1/5] transcribe`, `[2/5] abc -> rsn`, `[3/5] midi`,
@@ -368,10 +375,10 @@ tools are found on `PATH`. Verified on this machine:
 
 | Thing | Path / how it is found |
 | --- | --- |
-| SFZ sample libraries | `~/.local/share/sfz-libraries/` (e.g. `SpanishClassicalGuitar/SpanishClassicalGuitar-20190618.sfz`, `Shinyguitar-fixed/Programs/acoustic.sfz`, Salamander piano) — pass the `.sfz` file to `--soundfont` / `--soundfont-for` |
-| System GM soundfont | `/usr/share/soundfonts/FluidR3_GM.sf2` (also `FluidR3_GS.sf2`) for `--soundfont … --impl fluidsynth` |
+| SFZ sample libraries | `~/.local/share/sfz-libraries/` — loaded **inside Decent Sampler** via preset states (convert with `examples/sfz-to-dspreset.py`, generate state with `examples/make-decent-state.py`); do not pass `.sfz` files directly to `--soundfont` |
+| Decent Sampler plugin | `~/.vst3/DecentSampler.vst3` (installed by `scripts/setup-decent-sampler.sh`); pass it as `--soundfont … --impl vst` (requires a `--features vst` build) |
 | `lilypond` | on `PATH` (`/usr/bin/lilypond` here); required by `pdf` only |
-| `sfizz_render`, `fluidsynth` | on `PATH`; required by `audio` according to `--impl`/extension |
+| `rsn-vst-render` helper | next to the `rsn` binary (`target/release/`), on `PATH`, or via `$RSN_VST_RENDER`; required by `audio` — Decent Sampler via VST is the only renderer, and `sfizz_render`/`fluidsynth` are no longer invoked |
 | `ffmpeg` | on `PATH`; not used by `rsn` itself — stem mixing is in-engine via `--mix-out`; ffmpeg remains for one-off external mixes |
 | SheetSage2 checkout | default `~/Projects/sheetsage2-cpu` (contains its `run_transcribe.py` runner); override with `--sheetsage2` or `$RSN_SHEETSAGE2` |
 | SheetSage2 interpreter | `--python`, else `$RSN_PYTHON`, else `python3` |
@@ -403,9 +410,11 @@ $RSN midi songs/<slug>/rsn/<slug>.rsn -o songs/<slug>/midi/<slug>.mid --realize-
 # 5. Per-staff stems, mixed in-engine by --mix-out (fonts/gains from the
 # global config or flags; no ffmpeg step):
 $RSN audio songs/<slug>/rsn/<slug>.rsn --stems-dir songs/<slug>/audio/stems \
-  --by-staff --realize-chords \
-  --soundfont ~/.local/share/sfz-libraries/SpanishClassicalGuitar/SpanishClassicalGuitar-20190618.sfz \
+  --by-staff --realize-chords --impl vst \
+  --soundfont ~/.vst3/DecentSampler.vst3 \
   --mix-out songs/<slug>/audio/<slug>.wav
+# (per-part libraries, e.g. the Spanish classical guitar, come from
+# Decent Sampler preset states in the global config / RSN header)
 ```
 
 Or the straight first pass in one command (steps 1–2 plus midi/pdf/stems;
@@ -413,7 +422,7 @@ add `--skip-pdf` / `--skip-audio` / `--soundfont-for` as needed):
 
 ```bash
 $RSN pipeline songs/<slug>/transcribe/<slug>.wav --slug <slug> \
-  --soundfont /usr/share/soundfonts/FluidR3_GM.sf2
+  --soundfont ~/.vst3/DecentSampler.vst3 --impl vst
 ```
 
 ### Smoke test on the Twinkle example
@@ -425,7 +434,7 @@ $RSN midi examples/1-twinkle.rsn -o /tmp/tw.mid
 $RSN abc examples/abc/basic.abc --stdout | head
 $RSN pdf examples/1-twinkle.rsn -o /tmp/tw.pdf --png                # needs lilypond
 $RSN audio examples/1-twinkle.rsn --stems-dir /tmp/stems \
-  --soundfont /usr/share/soundfonts/FluidR3_GM.sf2                  # needs fluidsynth
+  --soundfont ~/.vst3/DecentSampler.vst3 --impl vst                  # needs Decent Sampler + rsn-vst-render (--features vst build)
 ```
 
 ## Troubleshooting
@@ -433,9 +442,10 @@ $RSN audio examples/1-twinkle.rsn --stems-dir /tmp/stems \
 | Symptom | Exit | Fix |
 | --- | --- | --- |
 | `lilypond not found on PATH; install LilyPond … or use rsn ly …` | 1 | Install LilyPond and put it on `PATH`, or use `rsn ly` to write the `.ly` file and render it elsewhere. In `pipeline` this only skips the PDF stage. |
-| `rsn audio: --soundfont … is required to render audio (no default soundfont is bundled)` | 2 | Pass `--soundfont <file.sfz|file.sf2>` (see Environment paths). `pipeline` instead skips its audio stage with a warning. |
-| `rsn audio: sfizz_render not found on PATH …` / `fluidsynth not found on PATH …` | 1 | Install the renderer for your soundfont type, or pass `--impl` naming the installed one. |
-| `cannot infer a renderer for soundfont …; pass --impl …` | 2 | The extension is neither `.sfz` nor `.sf2` (and no usable `--impl` was given): pass `--impl sfizz` or `--impl fluidsynth`. |
+| `rsn audio: --soundfont … is required to render audio (no default soundfont is bundled)` | 2 | Pass `--soundfont <file.vst3>` (the Decent Sampler bundle; see Environment paths). `pipeline` instead skips its audio stage with a warning. |
+| `rsn-vst-render` helper / `.vst3` plugin not found … | 1 | Build with `--features vst` so the helper sits next to `rsn`, or put it on `PATH` / set `$RSN_VST_RENDER`; install Decent Sampler (`scripts/setup-decent-sampler.sh`). |
+| `--impl sfizz` / `--impl fluidsynth` (removed engines) | 2 | Those renderers were removed. Use `--impl vst` with the Decent Sampler `.vst3` plugin; load SFZ libraries inside Decent Sampler via preset states. |
+| `cannot infer a renderer for soundfont …; pass --impl …` | 2 | The plugin is not a `.vst3` bundle (and no usable `--impl` was given): pass `--impl vst` with a `.vst3` plugin such as Decent Sampler. |
 | Transcribe/pipeline prints `cannot run SheetSage2 transcription:` + a numbered list | 1 | Fix each numbered item: point `--sheetsage2`/`$RSN_SHEETSAGE2` at a SheetSage2 checkout (default `~/Projects/sheetsage2-cpu`), `--python`/`$RSN_PYTHON` at a Python interpreter, and pass an existing audio file. |
 | `… already exists, refusing to overwrite original (use --force to replace)` | 1 | The existing ABC/RSN differs from the new one. Keep it (byte-identical files are kept automatically), move it aside, or re-run with `--force` to replace deliberately. |
 | `<file>:<line>:<col> error RSN-E…: …` | 1 | A validation error: fix that spot in the `.rsn` and re-run `rsn midi <file> --check`. Codes are listed in spec tab 11. |

@@ -1,7 +1,7 @@
 //! rsn-vst-render: offline MIDI -> WAV rendering through a VST3 plugin.
 //!
-//! The `rsn` engine shells out to this helper for `--impl vst`, the
-//! same way it shells out to `sfizz_render` / `fluidsynth`. Keeping
+//! The `rsn` engine shells out to this helper for `--impl vst`
+//! (the only audio renderer; Decent Sampler via VST3). Keeping
 //! the host in a separate binary keeps the core engine's dependency
 //! footprint at zero: it is only built with `--features vst`.
 //!

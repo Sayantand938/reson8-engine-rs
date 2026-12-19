@@ -14,17 +14,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install audio tools (fluidsynth, GM soundfont, lilypond)
+      - name: Install lilypond (for PDF export tests)
         run: |
           sudo apt-get update
-          sudo apt-get install -y fluidsynth fluid-soundfont-gm lilypond
-          sudo mkdir -p /usr/share/soundfonts
-          sudo ln -sf /usr/share/sounds/sf2/FluidR3_GM.sf2 /usr/share/soundfonts/FluidR3_GM.sf2
+          sudo apt-get install -y lilypond
+      - name: Install Decent Sampler 1.48.0 VST3
+        run: |
+          curl -fsSL --retry 3 -o /tmp/Decent_Sampler-1.48.0-Linux-Static-x86_64.tar.gz \
+            https://cdn.decentsamples.com/production/builds/ds/1.48.0/Decent_Sampler-1.48.0-Linux-Static-x86_64.tar.gz
+          sudo mkdir -p /usr/lib/vst3 /tmp/ds-extract
+          tar -xzf /tmp/Decent_Sampler-1.48.0-Linux-Static-x86_64.tar.gz -C /tmp/ds-extract
+          bundle="$(find /tmp/ds-extract -maxdepth 4 -name 'DecentSampler.vst3' -type d | head -n 1)"
+          test -n "$bundle"
+          sudo rm -rf /usr/lib/vst3/DecentSampler.vst3
+          sudo cp -a "$bundle" /usr/lib/vst3/DecentSampler.vst3
+          ls -ld /usr/lib/vst3/DecentSampler.vst3
       - name: Test
-        # Audio tests self-skip when fluidsynth / a GM soundfont are
-        # absent, and pdf tests handle a missing lilypond, so a plain
-        # runner is enough. RSN_CONFIG="" isolates tests from any
-        # machine-global audio config.
+        # VST-guarded audio tests run against Decent Sampler installed
+        # above; pdf tests handle a missing lilypond. RSN_CONFIG=""
+        # isolates tests from any machine-global audio config.
         run: cargo test --locked --features vst
         env:
           RSN_CONFIG: ""

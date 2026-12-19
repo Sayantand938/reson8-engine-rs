@@ -87,9 +87,9 @@ and hand-written parsers in place of Python `re`).
 | `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, Rust port of the retired Python ABC converter; byte-identical on all golden corpora |
 | `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, Rust port of the retired Python LilyPond emitter; byte-identical on all golden corpora |
 | `rsn pdf <in.rsn> [-o out.pdf] [--png] [--paper a4\|a5\|letter]` | **implemented** | renders `.ly` to a temp dir, then shells to `lilypond` on PATH (clean error if missing); `--png` passes through |
-| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.sfz\|file.sf2] [--impl sfizz\|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then `sfizz_render` (`.sfz`) or `fluidsynth -F` (`.sf2`); no default soundfont bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
+| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.vst3] [--impl vst] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then Decent Sampler (`.vst3`) headlessly via the `rsn-vst-render` helper (`--features vst` build; the only renderer — `sfizz`/`fluidsynth` were removed and now error exit 2, and SFZ libraries load inside Decent Sampler via preset states); no default plugin bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
 | `rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [`--device cpu\|cuda`] [--threads N] [--force]` | **implemented** | runs external SheetSage2 (`run_transcribe.py`) into a staging dir, installs `abc/<slug>.abc` + `transcribe/` artifacts; refuses to overwrite a differing abc (see below) |
-| `rsn pipeline <audio> --slug SLUG [transcribe flags] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz\|fluidsynth] [--by-staff]` | **implemented** | transcribe → abc→rsn → midi → pdf → audio stems as 5 numbered stages; resumable, `--force` replaces differing outputs |
+| `rsn pipeline <audio> --slug SLUG [transcribe flags] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl vst] [--by-staff]` | **implemented** | transcribe → abc→rsn → midi → pdf → audio stems as 5 numbered stages; resumable, `--force` replaces differing outputs |
 
 Exit codes for `midi`: `0` success, `1` RSN error
 (`<file>:<line>:<col> error RSN-<code>: <message>` on stderr), `2` IO error.
@@ -122,9 +122,9 @@ part — but a part's staves share that track and channel, so `--by-staff`
 needs the IR filter.)
 
 ```
-rsn audio in.rsn --stems-dir stems --soundfont font.sf2
-rsn audio in.rsn --stems-dir stems --by-staff --soundfont font.sfz
-rsn audio in.rsn --stems-dir stems --soundfont font.sf2 --soundfont-for bass=other.sf2
+rsn audio in.rsn --stems-dir stems --soundfont ~/.vst3/DecentSampler.vst3 --impl vst
+rsn audio in.rsn --stems-dir stems --by-staff --soundfont ~/.vst3/DecentSampler.vst3 --impl vst
+rsn audio in.rsn --stems-dir stems --soundfont ~/.vst3/DecentSampler.vst3 --impl vst --soundfont-for bass=~/.vst3/DecentSampler.vst3
 ```
 
 - File naming: `<part-id>.wav` (sanitized); with `--by-staff`, `auto` naming is
@@ -133,13 +133,14 @@ rsn audio in.rsn --stems-dir stems --soundfont font.sf2 --soundfont-for bass=oth
   sanitizing get a deterministic `-2`, `-3`, … suffix.
 - Manifest: one tab-separated line per stem on stdout —
   `stem<TAB><name><TAB>notes=<n><TAB>wav=<path><TAB>bytes=<n>`.
-- Soundfonts: `--soundfont` is required as the default for every stem.
-  Repeated `--soundfont-for PART=PATH` overrides the font (sfz/sf2) for one
-  part (both its staves under `--by-staff`); an unknown part exits 2 naming
-  it, before anything is rendered. `--impl` applies to all stems; otherwise
-  the renderer is inferred per soundfont from its extension.
-- Rendering is deterministic: repeated runs produce byte-identical WAVs with
-  both fluidsynth and sfizz_render (verified in `tests/audio_stems.rs`).
+- Plugins: `--soundfont` (a `.vst3` bundle — Decent Sampler is the only
+  renderer, via `--impl vst` and the `rsn-vst-render` helper) is required
+  as the default for every stem, with a per-instrument preset/state
+  supplied via the layered audio config. Repeated `--soundfont-for
+  PART=PATH` overrides the plugin for one part (both its staves under
+  `--by-staff`); an unknown part exits 2 naming it, before anything is
+  rendered. `--impl vst` applies to all stems; passing the removed
+  `sfizz`/`fluidsynth` engines errors exit 2.
 
 ### Transcribe & pipeline
 
@@ -151,7 +152,7 @@ chains that with ABC → RSN (`rsn abc` internals), MIDI, PDF and audio stems.
 ```
 rsn transcribe song.wav --slug my-song
 rsn transcribe song.wav --slug my-song --max-seconds 60 --threads 4
-rsn pipeline song.wav --slug my-song --soundfont fonts/piano.sf2
+rsn pipeline song.wav --slug my-song --soundfont ~/.vst3/DecentSampler.vst3 --impl vst
 rsn pipeline song.wav --slug my-song --skip-pdf --skip-audio   # abc + rsn + midi only
 ```
 
@@ -180,7 +181,7 @@ rsn pipeline song.wav --slug my-song --skip-pdf --skip-audio   # abc + rsn + mid
   already-written outputs in place. Missing `lilypond` warns and skips the
   PDF stage (not a failure); the audio stage warns and skips when no
   `--soundfont` is given, otherwise it renders per-part stems into
-  `<slug>/audio/` (`--soundfont-for PART=PATH`, `--impl sfizz|fluidsynth`
+  `<slug>/audio/` (`--soundfont-for PART=PATH`, `--impl vst`
   and `--by-staff` behave as for `rsn audio --stems-dir`).
 ## Architecture
 
@@ -221,7 +222,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
   overlays), repeat/volta fixing, play-order links, and tune assembly
   with the same output naming/dedup rules as Python.
 - `src/main.rs` — CLI: `midi`, `abc`, `ly`, `pdf` (via `lilypond`),
-  `audio` (via `sfizz_render`/`fluidsynth`), `transcribe` (via SheetSage2's
+  `audio` (via Decent Sampler VST3, `rsn-vst-render` helper), `transcribe` (via SheetSage2's
   `run_transcribe.py`) and `pipeline` (all of the above chained) all implemented.
 
 ## Port status (per Python feature)
@@ -247,7 +248,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 | `rsn abc` (ABC → RSN) | done — byte-identical on examples, fixtures, reson8 originals |
 | `rsn ly` (RSN → LilyPond) | done — byte-identical `.ly` on 18 examples + 13 reson8 |
 | `rsn pdf` (RSN → PDF via LilyPond) | done — twinkle + 13 reson8 render via `rsn pdf` |
-| Audio rendering (sfizz/fluidsynth) | done (no Python oracle) — `rsn audio --soundfont …`, plus per-part/per-staff stems via `--stems-dir` |
+| Audio rendering (Decent Sampler VST3) | done (no Python oracle) — `rsn audio --soundfont <file.vst3> --impl vst`, plus per-part/per-staff stems via `--stems-dir`; SFZ libraries load inside Decent Sampler via preset states |
 | Transcribe + pipeline (SheetSage2 → abc/rsn/midi/pdf/audio) | done (no Python oracle) — `rsn transcribe` / `rsn pipeline`; stub-based tests in `tests/transcribe_pipeline.rs` (no real model) |
 
 ## Build & test
@@ -268,8 +269,8 @@ committed `.mid`) and byte-compares against the committed `.mid`,
 printing per-file PASS/FAIL with the first-diff offset. If the examples
 dir is not found it skips gracefully; point
 `RSN_EXAMPLES_DIR` at this repo's `examples/` directory to force it.
-`tests/audio_stems.rs` renders stems with the system fluidsynth + an `.sf2`
-(`RSN_TEST_SOUNDFONT` overrides the search; skips when neither is available),
+`tests/audio_stems.rs` renders stems through the audio renderer
+(`RSN_TEST_SOUNDFONT` overrides the search; skips when none is available),
 checks the WAVs are non-silent with a dependency-free RIFF parser, and asserts
 repeat-run determinism. The Python test suites are ported as
 `tests/ported_rsn2midi.rs` (134 tests + 3 regression tests),

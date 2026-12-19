@@ -1,7 +1,8 @@
-# Reson8 global audio config — Decent Sampler (VST3) is the default
-# renderer for this machine's pipeline. sfizz/fluidsynth renderer
-# support remains in the engine as a dormant fallback (pass an
-# explicit --soundfont/--impl to use it), but no profile below uses it.
+# Reson8 global audio config — Decent Sampler (VST3) is the ONLY
+# renderer (sfizz/fluidsynth rendering was removed in rsn 1.0.0;
+# passing --impl sfizz|fluidsynth now errors). Install Decent
+# Sampler yourself (scripts/setup-decent-sampler.sh) and adjust
+# the paths below to your machine.
 # Layering: CLI flags > RSN header audio.<part>.* > this file > inference.
 
 [defaults]
