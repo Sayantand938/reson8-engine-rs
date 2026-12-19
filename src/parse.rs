@@ -18,19 +18,55 @@ pub fn yaml_string(v:&str)->String{
    if i<bytes.len(){ let tok:String=bytes[..=i].iter().collect(); return serde_like_json(&tok); }
  }
  if v.starts_with('\''){
-   if let Some(end)=v[1..].find('\''){ let inner=&v[1..1+end]; return inner.replace("''","'"); }
+   let mut out=String::new(); let mut closed=false;
+   let mut ch=v[1..].chars().peekable();
+   while let Some(c)=ch.next(){
+     if c=='\''{
+       if ch.peek()==Some(&'\''){ ch.next(); out.push('\''); }
+       else { closed=true; break; }
+     } else { out.push(c); }
+   }
+   if closed{ return out; }
  }
  // strip trailing comment " #..."
  if let Some(p)=v.find(" #"){ return v[..p].to_string(); }
  v.to_string()
 }
 fn serde_like_json(tok:&str)->String{
- // handle common JSON escapes; fall back unquote
  let inner=&tok[1..tok.len()-1]; let mut out=String::new(); let mut ch=inner.chars().peekable();
- while let Some(c)=ch.next(){ if c=='\\'{ match ch.next(){ Some('n')=>out.push('\n'),Some('t')=>out.push('\t'),Some('r')=>out.push('\r'),Some(x)=>out.push(x),None=>{} } } else {out.push(c);} }
+ while let Some(c)=ch.next(){
+   if c!='\\'{ out.push(c); continue; }
+   match ch.next(){
+     Some('n')=>out.push('\n'), Some('t')=>out.push('\t'), Some('r')=>out.push('\r'),
+     Some('b')=>out.push('\u{8}'), Some('f')=>out.push('\u{c}'),
+     Some('u')=>{
+       let hex1:String=ch.by_ref().take(4).collect();
+       let cp1=u32::from_str_radix(&hex1,16).ok();
+       let mut pushed=false;
+       if let Some(cp)=cp1{
+         if (0xD800..0xDC00).contains(&cp){
+           // possible surrogate pair: \uXXXX follows
+           let save:Vec<char>=ch.clone().collect();
+           if save.len()>=6&&save[0]=='\\'&&save[1]=='u'{
+             let hex2:String=save[2..6].iter().collect();
+             if let Ok(cp2)=u32::from_str_radix(&hex2,16){
+               if (0xDC00..0xE000).contains(&cp2){
+                 let c=0x10000+((cp-0xD800)<<10)+(cp2-0xDC00);
+                 if let Some(cc)=char::from_u32(c){ out.push(cc); pushed=true; }
+                 for _ in 0..6{ ch.next(); }
+               }
+             }
+           }
+         }
+         if !pushed{ if let Some(cc)=char::from_u32(cp){ out.push(cc); pushed=true; } }
+       }
+       if !pushed{ out.push('u'); out.push_str(&hex1); }
+     }
+     Some(x)=>out.push(x), None=>{}
+   }
+ }
  out
-}
-pub fn note_to_midi(s:&str,src:&Src)->Res<i128>{
+}pub fn note_to_midi(s:&str,src:&Src)->Res<i128>{
  let s=s.trim();
  // ([a-g])(##|#|bb|b|n)?(-?\d+)
  let bytes:Vec<char>=s.chars().collect();
@@ -157,8 +193,8 @@ pub fn strip_comments(text:&str,file:&str,line_offset:i128)->Res<String>{
 pub fn read_text(path:&str)->Res<String>{
  let data=std::fs::read(path).map_err(|e|RSNError::new("IO",&e.to_string(),path,0,1))?;
  match String::from_utf8(data){ Ok(t)=>Ok(t.replace("\r\n","\n").replace('\r',"\n")), Err(e)=>{
-   let valid=e.utf8_error().valid_up_to(); let good=String::from_utf8_lossy(&e.into_bytes()[..valid]).to_string();
-   Err(RSNError::new("E301",&format!("the file is not UTF-8 text (byte 0x{:02x}); save it as UTF-8",0),path,good.matches('\n').count() as i128+1, (good.len()-good.rfind('\n').map(|p|p+1).unwrap_or(0)) as i128+1))
+   let valid=e.utf8_error().valid_up_to(); let bytes=e.into_bytes(); let badbyte=bytes.get(valid).copied().unwrap_or(0); let good=String::from_utf8_lossy(&bytes[..valid]).to_string();
+   Err(RSNError::new("E301",&format!("the file is not UTF-8 text (byte 0x{:02x}); save it as UTF-8",badbyte),path,good.matches('\n').count() as i128+1, (good.len()-good.rfind('\n').map(|p|p+1).unwrap_or(0)) as i128+1))
  } }
 }
 pub fn remove_quoted(s:&str)->String{

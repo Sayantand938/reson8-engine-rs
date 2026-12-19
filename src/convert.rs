@@ -129,7 +129,7 @@ impl Converter{
    // need fail before struct exists for frontmatter music check
    for (line,src) in &frontmatter{
      // (["']?)([A-Za-z][\w.\-]*)\1\s*:\s*(.*)
-     let mut s=line.trim_start();
+     let mut s=line.as_str();
      let mut quote=None;
      if s.starts_with('"')||s.starts_with('\''){ quote=Some(s.chars().next().unwrap()); s=&s[1..]; }
      let mut i=0; let chars:Vec<char>=s.chars().collect();
@@ -553,7 +553,7 @@ pub fn prepare_structure(&mut self)->Res<()>{
    }
    Ok(())
  }
- pub fn play_order(&self)->Vec<usize>{
+ pub fn play_order(&self)->Res<Vec<usize>>{
    let bars=&self.bars; let n=bars.len();
    let segno=bars.iter().position(|b|b.nav.iter().any(|x|x=="segno"));
    let coda=bars.iter().position(|b|b.nav.iter().any(|x|x=="coda"));
@@ -562,7 +562,7 @@ pub fn prepare_structure(&mut self)->Res<()>{
    let mut order=vec![]; let mut i=0usize; let mut start=0usize; let mut explicit=false; let mut passn:i128=1;
    let mut jumped=false; let mut take=true; let mut mode:Option<String>=None;
    while i<n{
-     if order.len()>MAX_PLAYED_BARS{ break; }
+     if order.len()>MAX_PLAYED_BARS{ let src=bars[i].src.clone().unwrap_or_else(||Src::at(&self.path.clone(),1)); return self.fail("E203",&format!("the repeats and jumps play more than {} bars",MAX_PLAYED_BARS),src); }
      let b=&bars[i];
      if take&&b.start_repeat&&i!=start{ start=i; explicit=true; passn=1; }
      else if take&&b.start_repeat{ explicit=true; }
@@ -593,7 +593,7 @@ pub fn prepare_structure(&mut self)->Res<()>{
      }
      i+=1;
    }
-   order
+   Ok(order)
  }
  pub fn apply_directive(&mut self,kw:&str,vals:&[String],src:&Src)->Res<()>{
    match kw{
@@ -787,7 +787,7 @@ pub fn render(&mut self)->Res<()>{
  }
  pub fn check_tab_links(&mut self)->Res<()>{
    if !self.tabs.values().any(|v|v.iter().any(|(_,_,tech,_)|!tech.is_empty())){ return Ok(()); }
-   let order=self.play_order();
+   let order=self.play_order()?;
    let mut waiting:HashMap<(String,i128),(usize,usize)>=HashMap::new(); let mut linked:HashSet<(usize,usize)>=HashSet::new(); let mut seen:HashMap<(usize,usize),(String,Src)>=HashMap::new();
    for g in order{ let mut entries=self.tabs.get(&g).cloned().unwrap_or_default(); entries.sort_by(|a,b|a.0.cmp(&b.0).then(a.1.cmp(&b.1))); for (k,(_,string,tech,src)) in entries.iter().enumerate(){ if let Some(w)=waiting.remove(string){ linked.insert(w); } if !tech.is_empty(){ waiting.insert(string.clone(),(g,k)); seen.insert((g,k),(tech.clone(),src.clone())); } } }
    let mut keys:Vec<(usize,usize)>=seen.keys().copied().collect(); keys.sort();
@@ -884,7 +884,7 @@ pub fn render_seq(&mut self,els:&[Element],t0:F,length:F,vs:usize,vid:&str,out:&
    if n=="tempo"{ let q=parse_tempo(&c.args,&src)?; out.tempo.push((t,q)); self.g_tempo=q; return Ok(()); }
    if n=="clef"&&!c.args.is_empty()&&!CLEFS.contains(&c.args[0].as_str()){ return Err(self.unknown("E303","clef",&c.args[0].clone(),CLEFS,src)); }
    if n=="("||n==")"{ let phrase=true; return self.slur(vs,phrase,if n=="("{1}else{0},if n==")"{1}else{0},src); }
-   if n.starts_with("rsntrpush:"){ if let Ok(v)=n["rsntrpush:".len()..].parse::<i128>(){ self.vstates[vs].trstack.push(v); } return Ok(()); }
+   if n.starts_with("rsntrpush:"){ let suf=&n["rsntrpush:".len()..]; let body=suf.strip_prefix('-').unwrap_or(suf); if !body.is_empty()&&body.chars().all(|c|c.is_ascii_digit()){ if let Ok(v)=suf.parse::<i128>(){ self.vstates[vs].trstack.push(v); } return Ok(()); } }
    if n=="rsntrpop"{ self.vstates[vs].trstack.pop(); return Ok(()); }
    if (TIMING_PLAIN.contains(&n.as_str())&&n!="ring")||timing_param(&n).is_some(){
      if let Some((kind,param))=timing_param(&n){
@@ -1202,7 +1202,7 @@ pub fn build(&mut self)->Res<Vec<u8>>{
    Ok(v.remove(0).1)
  }
 pub fn build_stems(&mut self, mode:StemMode)->Res<Vec<(StemInfo,Vec<u8>)>>{
-   let order=self.play_order();
+   let order=self.play_order()?;
    // channel assignment for parts (python in build after dynamics; do here, same result)
    {
      let mut nxt=0i128;
