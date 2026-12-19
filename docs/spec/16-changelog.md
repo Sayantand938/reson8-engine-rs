@@ -36,5 +36,5 @@ Revision 2 keeps the version number 1.0 because no file has been published under
 | Accidentals | Order of accidentals shared by voices on one staff stated | 03 |
 | Lyrics | A leading + puts a syllable on a tied-into note (+la), so ABC lyrics convert without loss | 08, 12 |
 | Tools | Rust port, 2026-12-19: the `rsn` binary is the implementation (`midi`, `abc`, `ly`, `pdf`, `audio`, `transcribe`, `pipeline`); chord realization is the `--realize-chords` CLI option, not notation | 11, 14, 17 |
-| Tools | The former Python implementation is retired and archived as a git bundle (`archive/rsn-python-legacy.bundle`); dated 2026-12-19, its per-tool commands must not be followed — use the Rust `rsn` subcommands (see `docs/usage-manual.md`) | 16 |
+| Tools | The former Python implementation is retired and archived as a git bundle (`~/Backups/rsn-python-legacy.bundle`); dated 2026-12-19, its per-tool commands must not be followed — use the Rust `rsn` subcommands (see `docs/usage-manual.md`) | 16 |
 | Tools | Rust `renumber` port, 2026-12-19: `rsn renumber <input.rsn> [-o out.rsn]` ports the retired Python bar-group renumbering for legacy `+++` files (leading numbers only, grouping mismatch refused with nothing written); RSN 1.0 files have positional bars and are validated and copied unchanged | 16 |

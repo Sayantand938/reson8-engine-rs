@@ -2,7 +2,7 @@
 
 The binary remains named `rsn` (`target/release/rsn`); only the repository folder/project title changed.
 
-A Rust implementation of RSN 1.0. It began as a port of the retired Python RSN tools; the Python implementation is now retired and archived as the git bundle `archive/rsn-python-legacy.bundle` (HEAD `fe95b69`), and this Rust repo is the home of RSN — spec documents now in `docs/`, examples in `examples/`, fixtures in `tests/fixtures/`.
+A Rust implementation of RSN 1.0. It began as a port of the retired Python RSN tools; the Python implementation is now retired and archived as a git bundle kept outside this repo at `~/Backups/rsn-python-legacy.bundle` (HEAD `fe95b69`), and this Rust repo is the home of RSN — spec documents now in `docs/`, examples in `examples/`, fixtures in `tests/fixtures/`.
 The port target is **byte-identical output**: for every committed
 example `.rsn`, `rsn midi` produces a `.mid` byte-for-byte equal to the
 committed file, and `rsn abc` produces RSN text byte-for-byte equal to
@@ -71,9 +71,8 @@ Give the model `docs/RSN-cheatsheet-for-AI.md` as context. It fits in one file, 
 | `docs/rsn2midi.md` | Thin `rsn midi` guide: flags, what is played, `--realize-chords`, exit codes |
 | `docs/rsn2ly.md` | Thin `rsn ly`/`rsn pdf` guide: flags, emitted form, deferred constructs, exit codes |
 | `docs/abc2rsn.md` | Thin `rsn abc` guide: flags, output naming, `--midi`/`--stdout`, exit codes |
-| `archive/rsn-python-legacy.bundle` | Archived Python implementation history (see below) |
 
-The former Python quick start (installing the Python package and putting its commands on PATH) is retired with the Python repo; its sources, tests and `RSN-1.0.zip` are preserved in the git bundle under `archive/` and the Rust commands above replace them (`cargo build`, then `rsn midi|abc|ly|pdf|audio ...`).
+The former Python quick start (installing the Python package and putting its commands on PATH) is retired with the Python repo; its sources, tests and `RSN-1.0.zip` are preserved in the git bundle at `~/Backups/rsn-python-legacy.bundle` and the Rust commands above replace them (`cargo build`, then `rsn midi|abc|ly|pdf|audio ...`).
 No external crates: the binary uses only the Rust standard library
 (hand-rolled argument parsing, a small exact-rational `Fraction` type,
 and hand-written parsers in place of Python `re`).
