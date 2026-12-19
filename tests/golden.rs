@@ -86,7 +86,7 @@ fn smoke_midi_and_stubs() {
         assert!(String::from_utf8_lossy(&s.stderr).contains("lilypond not found"), "pdf missing-lilypond error: {}", String::from_utf8_lossy(&s.stderr));
     }
     // audio without --soundfont fails naming the missing flag
-    let s = Command::new(bin).args(["audio"]).arg(&src).output().unwrap();
+    let s = Command::new(bin).args(["audio"]).arg(&src).env("RSN_CONFIG", "").output().unwrap();
     assert!(!s.status.success(), "audio without --soundfont should fail");
     assert!(String::from_utf8_lossy(&s.stderr).contains("--soundfont"), "audio error should name --soundfont: {}", String::from_utf8_lossy(&s.stderr));
     // invalid input: exit 1 with RSN-E301

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn bin() -> &'static str { env!("CARGO_BIN_EXE_rsn") }
 
-fn run(args: &[String]) -> Output { Command::new(bin()).args(args).output().unwrap() }
+fn run(args: &[String]) -> Output { Command::new(bin()).args(args).env("RSN_CONFIG", "").output().unwrap() }
 
 fn combined(out: &Output) -> String {
     let mut s = String::from_utf8_lossy(&out.stdout).to_string();

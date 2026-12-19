@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]\n  rsn renumber <input.rsn> [-o out.rsn]\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]\n  rsn renumber <input.rsn> [-o out.rsn]\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>,bool){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None; let mut realize_chords=false;
@@ -229,6 +229,147 @@ enum Rend { Sfizz(std::path::PathBuf), Fluid(std::path::PathBuf) }
 fn rend_name(r: &Rend) -> String {
     match r { Rend::Sfizz(p) | Rend::Fluid(p) => p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
 }
+struct StemRenderOpts {
+    default_sf: Option<String>,
+    sf_overrides: Vec<(String, String)>,
+    impl_overrides: Vec<(String, String)>,
+    gain_overrides: Vec<(String, f64)>,
+    impl_arg: Option<String>,
+    config: Option<rsn::audiocfg::AudioCfg>,
+    mix_out: Option<String>,
+}
+
+fn header_val(fields: &std::collections::HashMap<String, String>, key: &str) -> Option<String> {
+    fields.get(key).map(|v| {
+        let t = v.trim();
+        if t.len() >= 2
+            && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
+        {
+            t[1..t.len() - 1].to_string()
+        } else {
+            t.to_string()
+        }
+    })
+}
+
+fn valid_impl(v: &str, ctx: &str) -> Result<String, (i32, String)> {
+    if v == "sfizz" || v == "fluidsynth" {
+        Ok(v.to_string())
+    } else {
+        Err((2, format!("rsn audio: {}: invalid impl {:?} (choose from 'sfizz', 'fluidsynth')", ctx, v)))
+    }
+}
+
+fn parse_gain(v: &str, ctx: &str) -> Result<f64, (i32, String)> {
+    match v.trim().parse::<f64>() {
+        Ok(g) if g.is_finite() && g >= 0.0 => Ok(g),
+        _ => Err((2, format!("rsn audio: {}: invalid gain {:?} (expected a non-negative number)", ctx, v))),
+    }
+}
+
+/// Resolve one stem's (soundfont, impl) from CLI > RSN header > global
+/// config [parts] instrument > CLI base > global [defaults] > inference.
+fn resolve_stem_font_impl(
+    part: &str,
+    opts: &StemRenderOpts,
+    fields: &std::collections::HashMap<String, String>,
+) -> Result<(String, Option<String>), (i32, String)> {
+    let cfg = opts.config.as_ref();
+    // Instrument named by the RSN header, then by the global [parts] map.
+    let header_instrument = header_val(fields, &format!("audio.{}.instrument", part));
+    let cfg_instrument = cfg.and_then(|c| c.part_instrument(part));
+    let instrument_font = |name: &str, ctx: &str| -> Result<Option<String>, (i32, String)> {
+        match cfg {
+            Some(c) => Ok(c.instrument(name).1),
+            None => Err((2, format!("rsn audio: {}: instrument {:?} needs a config file with [instruments.{}] (pass --config or set ~/.config/reson8/config.toml)", ctx, name, name))),
+        }
+    };
+    let font: Option<String> = opts
+        .sf_overrides
+        .iter()
+        .rev()
+        .find(|(p, _)| p == part)
+        .map(|(_, v)| v.clone())
+        .or_else(|| header_val(fields, &format!("audio.{}.soundfont", part)).map(|v| rsn::audiocfg::expand_home(&v)))
+        .or_else(|| match &header_instrument {
+            Some(name) => instrument_font(name, &format!("audio.{}.instrument", part)).ok().flatten(),
+            None => None,
+        })
+        .or_else(|| opts.default_sf.clone())
+        .or_else(|| match &cfg_instrument {
+            Some(name) => match cfg {
+                Some(c) => c.instrument(name).1,
+                None => None,
+            },
+            None => None,
+        })
+        .or_else(|| cfg.and_then(|c| c.defaults_soundfont()));
+    // A header instrument that cannot be resolved is an error, not a silent fallback.
+    if opts.sf_overrides.iter().all(|(p, _)| p != part)
+        && header_val(fields, &format!("audio.{}.soundfont", part)).is_none()
+    {
+        if let Some(name) = &header_instrument {
+            instrument_font(name, &format!("audio.{}.instrument", part))?;
+        }
+    }
+    let font = match font {
+        Some(f) => f,
+        None => {
+            return Err((2, "rsn audio: --soundfont <file.sfz|file.sf2> is required to render audio (or set audio.soundfont in the RSN header, or defaults.soundfont/parts in ~/.config/reson8/config.toml; see --config)".to_string()))
+        }
+    };
+    let impl_found: Option<String> = opts
+        .impl_overrides
+        .iter()
+        .rev()
+        .find(|(p, _)| p == part)
+        .map(|(_, v)| v.clone())
+        .or_else(|| header_val(fields, &format!("audio.{}.impl", part)))
+        .or_else(|| match &header_instrument {
+            Some(name) => cfg.and_then(|c| c.instrument(name).0),
+            None => None,
+        })
+        .or_else(|| opts.impl_arg.clone())
+        .or_else(|| match &cfg_instrument {
+            Some(name) => cfg.and_then(|c| c.instrument(name).0),
+            None => None,
+        })
+        .or_else(|| cfg.and_then(|c| c.defaults_impl()));
+    let impl_resolved = match impl_found {
+        Some(v) => Some(valid_impl(&v, &format!("audio config for part {:?}", part))?),
+        None => None,
+    };
+    Ok((font, impl_resolved))
+}
+
+fn resolve_stem_gain(
+    part: &str,
+    opts: &StemRenderOpts,
+    fields: &std::collections::HashMap<String, String>,
+) -> Result<f64, (i32, String)> {
+    if let Some((_, g)) = opts.gain_overrides.iter().rev().find(|(p, _)| p == part) {
+        return Ok(*g);
+    }
+    if let Some(v) = header_val(fields, &format!("audio.{}.gain", part)) {
+        return parse_gain(&v, &format!("audio.{}.gain", part));
+    }
+    if let Some(cfg) = opts.config.as_ref() {
+        if let Some(raw) = cfg.part_gain_raw(part) {
+            return parse_gain(&raw, &format!("{}: gains.{}", cfg.source.display(), part));
+        }
+        let instrument = header_val(fields, &format!("audio.{}.instrument", part))
+            .or_else(|| cfg.part_instrument(part));
+        if let Some(name) = instrument {
+            if let Some(g) = cfg.instrument_gain(&name) {
+                if g.is_finite() && g >= 0.0 {
+                    return Ok(g);
+                }
+            }
+        }
+    }
+    Ok(1.0)
+}
+
 fn resolve_renderer(impl_arg: Option<&str>, sf: &str) -> Result<Rend, (i32, String)> {
     let want_sfizz = match impl_arg {
         Some("sfizz") => true,
@@ -280,6 +421,10 @@ fn run_audio(args: &[String]) -> i32 {
     let mut realize_chords = false;
     let mut stem_names = "auto".to_string();
     let mut sf_overrides_raw: Vec<String> = vec![];
+    let mut impl_overrides_raw: Vec<String> = vec![];
+    let mut gain_overrides_raw: Vec<String> = vec![];
+    let mut config_arg: Option<String> = None;
+    let mut mix_out: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -289,6 +434,10 @@ fn run_audio(args: &[String]) -> i32 {
             "--stems-dir" => { i += 1; if i < args.len() { stems_dir = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --stems-dir: expected one argument"); return 2; } }
             "--stem-names" => { i += 1; if i < args.len() { stem_names = args[i].clone(); } else { eprintln!("rsn audio: argument --stem-names: expected one argument"); return 2; } }
             "--soundfont-for" => { i += 1; if i < args.len() { sf_overrides_raw.push(args[i].clone()); } else { eprintln!("rsn audio: argument --soundfont-for: expected one argument"); return 2; } }
+            "--impl-for" => { i += 1; if i < args.len() { impl_overrides_raw.push(args[i].clone()); } else { eprintln!("rsn audio: argument --impl-for: expected one argument"); return 2; } }
+            "--gain-for" => { i += 1; if i < args.len() { gain_overrides_raw.push(args[i].clone()); } else { eprintln!("rsn audio: argument --gain-for: expected one argument"); return 2; } }
+            "--config" => { i += 1; if i < args.len() { config_arg = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --config: expected one argument"); return 2; } }
+            "--mix-out" => { i += 1; if i < args.len() { mix_out = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --mix-out: expected one argument"); return 2; } }
             "--by-staff" => { by_staff = true; }
             "--realize-chords" => { realize_chords = true; }
             s if s.starts_with("--output=") => { out = Some(s["--output=".len()..].to_string()); }
@@ -297,6 +446,10 @@ fn run_audio(args: &[String]) -> i32 {
             s if s.starts_with("--stems-dir=") => { stems_dir = Some(s["--stems-dir=".len()..].to_string()); }
             s if s.starts_with("--stem-names=") => { stem_names = s["--stem-names=".len()..].to_string(); }
             s if s.starts_with("--soundfont-for=") => { sf_overrides_raw.push(s["--soundfont-for=".len()..].to_string()); }
+            s if s.starts_with("--impl-for=") => { impl_overrides_raw.push(s["--impl-for=".len()..].to_string()); }
+            s if s.starts_with("--gain-for=") => { gain_overrides_raw.push(s["--gain-for=".len()..].to_string()); }
+            s if s.starts_with("--config=") => { config_arg = Some(s["--config=".len()..].to_string()); }
+            s if s.starts_with("--mix-out=") => { mix_out = Some(s["--mix-out=".len()..].to_string()); }
             "-h" | "--help" => { print_help(); return 0; }
             s if s.starts_with('-') && s.len() > 1 => { eprintln!("rsn audio: error: unrecognized arguments: {}", s); return 2; }
             s => pos.push(s.to_string()),
@@ -327,26 +480,99 @@ fn run_audio(args: &[String]) -> i32 {
             _ => { eprintln!("rsn audio: error: argument --soundfont-for: expected PART=PATH, got {:?}", raw); return 2; }
         }
     }
+    let mut impl_overrides: Vec<(String, String)> = vec![];
+    for raw in &impl_overrides_raw {
+        match raw.split_once('=') {
+            Some((part, eng)) if !part.is_empty() && !eng.is_empty() => {
+                if eng != "sfizz" && eng != "fluidsynth" {
+                    eprintln!("rsn audio: error: argument --impl-for: invalid choice: '{}' (choose from 'sfizz', 'fluidsynth')", eng);
+                    return 2;
+                }
+                impl_overrides.push((part.to_string(), eng.to_string()));
+            }
+            _ => { eprintln!("rsn audio: error: argument --impl-for: expected PART=ENGINE, got {:?}", raw); return 2; }
+        }
+    }
+    let mut gain_overrides: Vec<(String, f64)> = vec![];
+    for raw in &gain_overrides_raw {
+        match raw.split_once('=') {
+            Some((part, g)) if !part.is_empty() && !g.is_empty() => {
+                match parse_gain(g, &format!("--gain-for {}", part)) {
+                    Ok(v) => gain_overrides.push((part.to_string(), v)),
+                    Err((code, msg)) => { eprintln!("{}", msg); return code; }
+                }
+            }
+            _ => { eprintln!("rsn audio: error: argument --gain-for: expected PART=GAIN, got {:?}", raw); return 2; }
+        }
+    }
     if stems_dir.is_some() && out.is_some() {
         eprintln!("rsn audio: error: -o/--output cannot be combined with --stems-dir (stems are written one file per stem into the stems directory)");
         return 2;
     }
-    let sf = match &soundfont {
-        Some(s) => s.clone(),
-        None => {
-            eprintln!("rsn audio: --soundfont <file.sfz|file.sf2> is required to render audio (no default soundfont is bundled); binaries on PATH: sfizz_render={}, fluidsynth={}",
-                which("sfizz_render").is_some(), which("fluidsynth").is_some());
-            return 2;
-        }
+    if mix_out.is_some() && stems_dir.is_none() {
+        eprintln!("rsn audio: error: --mix-out only applies with --stems-dir (mix the rendered stems into one WAV)");
+        return 2;
+    }
+    let config = match rsn::audiocfg::load_config(config_arg.as_deref()) {
+        Ok(c) => c,
+        Err(msg) => { eprintln!("{}", msg); return 2; }
     };
     if let Some(dir) = &stems_dir {
-        return run_audio_stems(&input, dir, by_staff, &stem_names, &sf, &sf_overrides, impl_arg.as_deref(), realize_chords);
+        let opts = StemRenderOpts {
+            default_sf: soundfont.clone(),
+            sf_overrides,
+            impl_overrides,
+            gain_overrides,
+            impl_arg: impl_arg.clone(),
+            config,
+            mix_out: mix_out.clone(),
+        };
+        return run_audio_stems(&input, dir, by_staff, &stem_names, &opts, realize_chords);
     }
     if !sf_overrides.is_empty() {
         eprintln!("rsn audio: error: --soundfont-for only applies with --stems-dir");
         return 2;
     }
-    let rend = match resolve_renderer(impl_arg.as_deref(), &sf) {
+    if !impl_overrides.is_empty() {
+        eprintln!("rsn audio: error: --impl-for only applies with --stems-dir");
+        return 2;
+    }
+    if !gain_overrides.is_empty() {
+        eprintln!("rsn audio: error: --gain-for only applies with --stems-dir");
+        return 2;
+    }
+    // Single mix: load the converter first so RSN header audio.soundfont /
+    // audio.impl can supply defaults when no flag/config font is given.
+    let mut conv = match Converter::from_path(&input) {
+        Ok(c) => c,
+        Err(e) => {
+            if e.code == "IO" { eprintln!("{}: {}", input, e.message); return 2; }
+            eprintln!("{}", e.format()); return 1;
+        }
+    };
+    let fields = conv.fields.clone();
+    let sf = match soundfont.clone()
+        .or_else(|| header_val(&fields, "audio.soundfont").map(|v| rsn::audiocfg::expand_home(&v)))
+        .or_else(|| config.as_ref().and_then(|c| c.defaults_soundfont()))
+    {
+        Some(s) => s,
+        None => {
+            eprintln!("rsn audio: --soundfont <file.sfz|file.sf2> is required to render audio (no default soundfont is bundled; or set audio.soundfont in the RSN header or defaults.soundfont in ~/.config/reson8/config.toml, see --config); binaries on PATH: sfizz_render={}, fluidsynth={}",
+                which("sfizz_render").is_some(), which("fluidsynth").is_some());
+            return 2;
+        }
+    };
+    let base_impl: Option<String> = match impl_arg.clone()
+        .or_else(|| header_val(&fields, "audio.impl"))
+        .or_else(|| config.as_ref().and_then(|c| c.defaults_impl()))
+    {
+        Some(v) => match valid_impl(&v, "audio.impl") {
+            Ok(x) => Some(x),
+            Err((code, msg)) => { eprintln!("{}", msg); return code; }
+        },
+        None => None,
+    };
+    let rend = match resolve_renderer(base_impl.as_deref(), &sf) {
         Ok(r) => r,
         Err((code, msg)) => { eprintln!("{}", msg); return code; }
     };
@@ -355,16 +581,7 @@ fn run_audio(args: &[String]) -> i32 {
         eprintln!("{}: No such file or directory", sf);
         return 2;
     }
-    // Render MIDI to a temp file.
-    let mut conv = match Converter::from_path(&input) {
-        Ok(c) => c,
-        Err(e) => {
-            if e.code == "IO" { eprintln!("{}: {}", input, e.message); return 2; }
-            eprintln!("{}", e.format()); return 1;
-        }
-    };
-    conv.realize_chords = realize_chords;
-    let data = match conv.convert() {
+    conv.realize_chords = realize_chords;    let data = match conv.convert() {
         Ok(d) => d,
         Err(e) => { eprintln!("{}", e.format()); return 1; }
     };
@@ -399,7 +616,7 @@ fn run_audio(args: &[String]) -> i32 {
         }
     }
 }
-fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, default_sf: &str, sf_overrides: &[(String, String)], impl_arg: Option<&str>, realize_chords: bool) -> i32 {
+fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, opts: &StemRenderOpts, realize_chords: bool) -> i32 {
     let mut conv = match Converter::from_path(input) {
         Ok(c) => c,
         Err(e) => {
@@ -407,41 +624,72 @@ fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, def
             eprintln!("{}", e.format()); return 1;
         }
     };
+    let fields = conv.fields.clone();
     conv.realize_chords = realize_chords;
     let stems = match conv.convert_stems(by_staff) {
         Ok(s) => s,
         Err(e) => { eprintln!("{}", e.format()); return 1; }
     };
     for w in &conv.warnings.clone() { eprintln!("{}", w); }
-    // Validate --soundfont-for parts before rendering anything.
     let mut known_parts: Vec<String> = vec![];
     for (info, _) in &stems { if !known_parts.contains(&info.part_id) { known_parts.push(info.part_id.clone()); } }
-    for (part, _) in sf_overrides {
+    for (part, _) in &opts.sf_overrides {
         if !known_parts.contains(part) {
             eprintln!("rsn audio: error: --soundfont-for: unknown part {:?} (known parts: {})", part, known_parts.join(", "));
             return 2;
         }
     }
-    let font_for = |part_id: &str| -> String {
-        let mut font = default_sf.to_string();
-        for (p, path) in sf_overrides { if p == part_id { font = path.clone(); } }
-        font
-    };
-    // Resolve a renderer per distinct soundfont used, and check the files exist.
-    let mut fonts: Vec<String> = vec![];
-    for (info, _) in &stems { let f = font_for(&info.part_id); if !fonts.contains(&f) { fonts.push(f); } }
-    let mut rends: Vec<(String, Rend)> = vec![];
-    for f in &fonts {
-        match resolve_renderer(impl_arg, f) {
-            Ok(r) => rends.push((f.clone(), r)),
-            Err((code, msg)) => { eprintln!("{}", msg); return code; }
-        }
-        if !std::path::Path::new(f).is_file() {
-            eprintln!("{}: No such file or directory", f);
+    for (part, _) in &opts.impl_overrides {
+        if !known_parts.contains(part) {
+            eprintln!("rsn audio: error: --impl-for: unknown part {:?} (known parts: {})", part, known_parts.join(", "));
             return 2;
         }
     }
-    let rend_for = |f: &str| -> &Rend { &rends.iter().find(|(x, _)| x == f).unwrap().1 };
+    for (part, _) in &opts.gain_overrides {
+        if !known_parts.contains(part) {
+            eprintln!("rsn audio: error: --gain-for: unknown part {:?} (known parts: {})", part, known_parts.join(", "));
+            return 2;
+        }
+    }
+    // RSN header audio.<part>.<setting> for a part that does not exist is a typo, not a silent ignore.
+    let mut header_keys: Vec<&String> = fields.keys().collect();
+    header_keys.sort();
+    for key in header_keys {
+        let comps: Vec<&str> = key.split('.').collect();
+        if comps.len() == 3 && comps[0] == "audio" && !known_parts.contains(&comps[1].to_string()) {
+            eprintln!("rsn audio: error: header {}: unknown part {:?} (known parts: {})", key, comps[1], known_parts.join(", "));
+            return 2;
+        }
+    }
+    // Resolve soundfont + engine per part, and gains per stem, before rendering.
+    let mut resolved: std::collections::HashMap<String, (String, Option<String>)> = std::collections::HashMap::new();
+    for info_part in stems.iter().map(|(i, _)| i.part_id.clone()) {
+        if resolved.contains_key(&info_part) { continue; }
+        match resolve_stem_font_impl(&info_part, opts, &fields) {
+            Ok(v) => { resolved.insert(info_part, v); }
+            Err((code, msg)) => { eprintln!("{}", msg); return code; }
+        }
+    }
+    let mut gains: Vec<f64> = Vec::with_capacity(stems.len());
+    for (info, _) in &stems {
+        match resolve_stem_gain(&info.part_id, opts, &fields) {
+            Ok(g) => gains.push(g),
+            Err((code, msg)) => { eprintln!("{}", msg); return code; }
+        }
+    }
+    let mut rends: Vec<((String, Option<String>), Rend)> = vec![];
+    for key in resolved.values() {
+        if rends.iter().any(|(k, _)| k == key) { continue; }
+        match resolve_renderer(key.1.as_deref(), &key.0) {
+            Ok(r) => rends.push((key.clone(), r)),
+            Err((code, msg)) => { eprintln!("{}", msg); return code; }
+        }
+        if !std::path::Path::new(&key.0).is_file() {
+            eprintln!("{}: No such file or directory", key.0);
+            return 2;
+        }
+    }
+    let rend_for = |key: &(String, Option<String>)| -> &Rend { &rends.iter().find(|(k, _)| k == key).unwrap().1 };
     if let Err(e) = std::fs::create_dir_all(dir) {
         eprintln!("{}: {}", dir, e);
         return 2;
@@ -451,6 +699,7 @@ fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, def
         Err(e) => { eprintln!("{}: {}", input, e); return 2; }
     };
     let mut used_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rendered: Vec<(std::path::PathBuf, String)> = vec![];
     for (idx, (info, midi)) in stems.iter().enumerate() {
         let base_raw = if stem_names == "part-id" {
             info.part_id.clone()
@@ -480,9 +729,10 @@ fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, def
             eprintln!("{}: {}", input, e);
             return 2;
         }
-        let font = font_for(&info.part_id);
-        let rend = rend_for(&font);
-        match render_wav(rend, &font, &mid_path, &wav_path) {
+        let key = resolved.get(&info.part_id).unwrap();
+        let rend = rend_for(key);
+        let font = &key.0;
+        match render_wav(rend, font, &mid_path, &wav_path) {
             Ok(o) => {
                 let code = o.status.code().unwrap_or(-1);
                 if code != 0 || !wav_path.is_file() {
@@ -500,11 +750,27 @@ fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, def
         }
         let bytes = std::fs::metadata(&wav_path).map(|m| m.len()).unwrap_or(0);
         println!("stem\t{}\tnotes={}\twav={}\tbytes={}", base, info.notes, wav_path.to_string_lossy(), bytes);
+        rendered.push((wav_path, info.part_id.clone()));
     }
     let _ = std::fs::remove_dir_all(&td);
+    if let Some(mix_out) = &opts.mix_out {
+        let stems_for_mix: Vec<(std::path::PathBuf, f64)> = rendered
+            .iter()
+            .enumerate()
+            .map(|(i, (p, _))| (p.clone(), gains[i]))
+            .collect();
+        match rsn::audiocfg::mix_wavs(&stems_for_mix, std::path::Path::new(mix_out)) {
+            Ok(info) => {
+                if info.scale < 1.0 {
+                    eprintln!("rsn audio: warning: mix peak {:.4} exceeds 0.99; scaled by {:.4} to avoid clipping (lower a --gain-for/config gain to keep levels)", info.peak, info.scale);
+                }
+                println!("mix\t{}\tframes={}\tpeak={:.4}\tscale={:.4}", mix_out, info.frames, info.peak, info.scale);
+            }
+            Err(msg) => { eprintln!("{}", msg); return 1; }
+        }
+    }
     0
 }
-
 fn run_abc(args:&[String])->i32{
  let mut pos:Vec<String>=vec![];
  let mut out:Option<String>=None;
@@ -710,6 +976,10 @@ struct SlugOpts {
     soundfont_for: Vec<(String, String)>,
     impl_arg: Option<String>,
     by_staff: bool,
+    config_arg: Option<String>,
+    impl_overrides: Vec<(String, String)>,
+    gain_overrides: Vec<(String, f64)>,
+    mix_out: Option<String>,
 }
 
 fn home_dir() -> std::path::PathBuf {
@@ -773,9 +1043,13 @@ fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpt
     let mut soundfont_for_raw: Vec<String> = vec![];
     let mut impl_arg: Option<String> = None;
     let mut by_staff = false;
+    let mut config_arg: Option<String> = None;
+    let mut impl_for_raw: Vec<String> = vec![];
+    let mut gain_for_raw: Vec<String> = vec![];
+    let mut mix_out: Option<String> = None;
 
     let value_flags = ["--slug", "--out-root", "--sheetsage2", "--python", "--max-seconds", "--device", "--threads"];
-    let pipeline_value_flags = ["--soundfont", "--soundfont-for", "--impl"];
+    let pipeline_value_flags = ["--soundfont", "--soundfont-for", "--impl", "--config", "--impl-for", "--gain-for", "--mix-out"];
 
     let mut i = 0;
     while i < args.len() {
@@ -797,6 +1071,10 @@ fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpt
                     "--soundfont" if pipeline => soundfont = Some(val.to_string()),
                     "--soundfont-for" if pipeline => soundfont_for_raw.push(val.to_string()),
                     "--impl" if pipeline => impl_arg = Some(val.to_string()),
+                    "--config" if pipeline => config_arg = Some(val.to_string()),
+                    "--impl-for" if pipeline => impl_for_raw.push(val.to_string()),
+                    "--gain-for" if pipeline => gain_for_raw.push(val.to_string()),
+                    "--mix-out" if pipeline => mix_out = Some(val.to_string()),
                     _ => {
                         eprintln!("rsn {}: error: unrecognized arguments: {}", cmd, a);
                         return Err(2);
@@ -829,6 +1107,10 @@ fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpt
                     "--soundfont" => soundfont = Some(v),
                     "--soundfont-for" => soundfont_for_raw.push(v),
                     "--impl" => impl_arg = Some(v),
+                    "--config" => config_arg = Some(v),
+                    "--impl-for" => impl_for_raw.push(v),
+                    "--gain-for" => gain_for_raw.push(v),
+                    "--mix-out" => mix_out = Some(v),
                     _ => unreachable!(),
                 }
             }
@@ -899,6 +1181,31 @@ fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpt
             }
         }
     }
+    let mut impl_overrides: Vec<(String, String)> = vec![];
+    for raw in &impl_for_raw {
+        match raw.split_once('=') {
+            Some((part, eng)) if !part.is_empty() && (eng == "sfizz" || eng == "fluidsynth") => impl_overrides.push((part.to_string(), eng.to_string())),
+            _ => {
+                eprintln!("rsn {}: error: argument --impl-for: expected PART=ENGINE (sfizz|fluidsynth), got {:?}", cmd, raw);
+                return Err(2);
+            }
+        }
+    }
+    let mut gain_overrides: Vec<(String, f64)> = vec![];
+    for raw in &gain_for_raw {
+        match raw.split_once('=') {
+            Some((part, g)) if !part.is_empty() && !g.is_empty() => {
+                match parse_gain(g, &format!("--gain-for {}", part)) {
+                    Ok(v) => gain_overrides.push((part.to_string(), v)),
+                    Err((code, msg)) => { eprintln!("{}", msg); return Err(code); }
+                }
+            }
+            _ => {
+                eprintln!("rsn {}: error: argument --gain-for: expected PART=GAIN, got {:?}", cmd, raw);
+                return Err(2);
+            }
+        }
+    }
     Ok(SlugOpts {
         audio: pos[0].clone(),
         slug,
@@ -918,6 +1225,10 @@ fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpt
         soundfont_for,
         impl_arg,
         by_staff,
+        config_arg,
+        impl_overrides,
+        gain_overrides,
+        mix_out,
     })
 }
 
@@ -1173,20 +1484,33 @@ fn run_pipeline(args: &[String]) -> i32 {
 
     if opts.skip_audio {
         println!("[5/5] audio: skipped (--skip-audio)");
-    } else if opts.soundfont.is_none() {
+    } else if opts.soundfont.is_none() && !rsn::audiocfg::any_config_available(opts.config_arg.as_deref()) {
         println!("[5/5] audio: skipped (no --soundfont supplied)");
-        eprintln!("warning: --soundfont not supplied; skipping audio stems stage (pass --soundfont PATH to render stems)");
+        eprintln!("warning: --soundfont not supplied and no audio config found; skipping audio stems stage (pass --soundfont PATH, --config FILE, or set ~/.config/reson8/config.toml)");
     } else {
         println!("[5/5] audio");
-        let sf = opts.soundfont.clone().unwrap();
+        let cfg = match rsn::audiocfg::load_config(opts.config_arg.as_deref()) {
+            Ok(c) => c,
+            Err(msg) => {
+                eprintln!("rsn pipeline: stage 5 (audio) failed: {}", msg);
+                return 1;
+            }
+        };
+        let stem_opts = StemRenderOpts {
+            default_sf: opts.soundfont.clone(),
+            sf_overrides: opts.soundfont_for.clone(),
+            impl_overrides: opts.impl_overrides.clone(),
+            gain_overrides: opts.gain_overrides.clone(),
+            impl_arg: opts.impl_arg.clone(),
+            config: cfg,
+            mix_out: opts.mix_out.clone(),
+        };
         let code = run_audio_stems(
             &rsn_path.to_string_lossy(),
             &audio_dir.to_string_lossy(),
             opts.by_staff,
             "auto",
-            &sf,
-            &opts.soundfont_for,
-            opts.impl_arg.as_deref(),
+            &stem_opts,
             false,
         );
         if code != 0 {

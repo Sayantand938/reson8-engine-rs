@@ -3,8 +3,8 @@ use std::process::{Command, Output};
 
 fn bin() -> &'static str { env!("CARGO_BIN_EXE_rsn") }
 
-fn run(args: &[&str]) -> Output { Command::new(bin()).args(args).output().unwrap() }
-fn run_p(args: &[String]) -> Output { Command::new(bin()).args(args).output().unwrap() }
+fn run(args: &[&str]) -> Output { Command::new(bin()).args(args).env("RSN_CONFIG", "").output().unwrap() }
+fn run_p(args: &[String]) -> Output { Command::new(bin()).args(args).env("RSN_CONFIG", "").output().unwrap() }
 
 fn tmpdir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("rsn-audio-stems-{}-{}", std::process::id(), name));

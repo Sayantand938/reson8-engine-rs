@@ -35,9 +35,9 @@ USAGE:
   rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]
   rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]
   rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]
-  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]
+  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]
   rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]
-  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]
+  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]
   rsn renumber <input.rsn> [-o out.rsn]
 ```
 
@@ -145,11 +145,15 @@ $RSN audio song.rsn -o mix.wav --soundfont fonts/piano.sf2
 $RSN audio song.rsn --stems-dir stems --soundfont font.sfz
 $RSN audio song.rsn --stems-dir stems --by-staff --soundfont font.sfz
 $RSN audio song.rsn --stems-dir stems --soundfont font.sf2 --soundfont-for bass=other.sf2 --realize-chords
+$RSN audio song.rsn --stems-dir stems --realize-chords --mix-out final.wav
 ```
 
-- `--soundfont <file.sfz|file.sf2>` is **required** and has no default
-  (nothing is bundled); omitting it exits 2 and reports which renderer
-  binaries are on PATH. A nonexistent soundfont file also exits 2.
+- `--soundfont <file.sfz|file.sf2>` has no bundled default (nothing is
+  bundled), but it no longer has to come from the command line: the font
+  (and engine) for each part resolve through layers (§"Audio config"
+  below). If no layer supplies a font, the command exits 2 naming
+  `--soundfont` and reports which renderer binaries are on PATH. A
+  nonexistent soundfont file also exits 2.
 - `--impl sfizz|fluidsynth` picks the renderer; otherwise it is inferred
   from the extension: `.sfz` → `sfizz_render` (falling back to `sfizz`) on
   PATH, `.sf2` → `fluidsynth` on PATH. A missing renderer binary exits 1;
@@ -166,8 +170,67 @@ $RSN audio song.rsn --stems-dir stems --soundfont font.sf2 --soundfont-for bass=
   part (both staves under `--by-staff`); an unknown part exits 2, naming
   it, before anything is rendered.
 - Incompatible combinations exit 2: `-o` with `--stems-dir`;
-  `--soundfont-for` without `--stems-dir`; `--stem-names part-id` with
-  `--by-staff`.
+  `--soundfont-for`, `--impl-for` or `--gain-for` without
+  `--stems-dir`; `--mix-out` without `--stems-dir`;
+  `--stem-names part-id` with `--by-staff`.
+- `--impl-for PART=ENGINE` (repeatable) picks the renderer
+  (`sfizz|fluidsynth`) for one part; `--gain-for PART=GAIN`
+  (repeatable, non-negative number) sets one part's linear gain for the
+  integrated mix. Unknown parts exit 2 like `--soundfont-for`.
+- `--mix-out FILE` (only with `--stems-dir`) mixes the just-rendered
+  stems into one WAV inside the engine — no ffmpeg step. Stems must all
+  be 16-bit PCM with the same sample rate/channel count; the mix length
+  is the longest stem (shorter stems are zero-padded, never padded
+  infinitely). Gains resolve per part (see below); if the summed peak
+  would exceed 0.99 the whole mix is scaled down by one factor (balance
+  preserved) with a warning, so the mix never clips. Prints
+  `mix<TAB><path><TAB>frames=<n><TAB>peak=<peak><TAB>scale=<factor>`.
+
+### Audio config: global profiles, RSN header, CLI
+
+Per-part rendering (which instrument/soundfont, which engine, which mix
+gain) resolves highest-precedence first:
+
+1. CLI: `--soundfont-for` / `--impl-for` / `--gain-for`, then the base
+   `--soundfont` / `--impl`.
+2. RSN header (frontmatter): `audio.<part>.soundfont`,
+   `audio.<part>.impl`, `audio.<part>.instrument`, `audio.<part>.gain`;
+   for a single (non-stems) mix `audio.soundfont` / `audio.impl` act as
+   the song defaults. An `audio.<part>.*` key for a part that does not
+   exist exits 2, naming it.
+3. Global config file `[parts]` mapping part id -> instrument profile,
+   then `[defaults]`.
+4. Inference from the soundfont extension (`.sfz`/`.sf2`).
+
+The global config lives at `$XDG_CONFIG_HOME/reson8/config.toml`
+(default `~/.config/reson8/config.toml`), is selected explicitly with
+`--config FILE`, or via `$RSN_CONFIG` (empty string disables it). It is
+a small TOML subset (sections, `key = value`, `#` comments, quoted
+strings; `~/` expands to `$HOME`):
+
+```toml
+[defaults]
+impl = "sfizz"
+soundfont = "~/.local/share/sfz-libraries/Shinyguitar-fixed/Programs/main.sfz"
+
+[instruments.piano]
+impl = "sfizz"
+soundfont = "~/.local/share/sfz-libraries/SalamanderGrandPianoV3_44.1khz16bit/SalamanderGrandPianoV3.sfz"
+
+[parts]
+ins = "piano"
+vocal = "shiny-guitar"
+
+[gains]
+vocal = 1.2
+```
+
+Instrument profiles are reusable across songs; a song overrides one part
+in its RSN header, e.g. `audio.ins.instrument: piano` or
+`audio.vocal.gain: 0.8`. `pipeline` accepts the same `--config`,
+`--impl-for`, `--gain-for` and `--mix-out` flags for its audio stage,
+and runs that stage when a config supplies the fonts even without
+`--soundfont`.
 
 ## `rsn transcribe` — SheetSage2 audio to ABC, installed in the song layout
 
@@ -257,7 +320,8 @@ I/O errors are exit 2.
 
 ## Environment paths on this machine
 
-The binary searches nothing for soundfonts: pass explicit paths. External
+Soundfont paths come from flags, the RSN header, or the global audio
+config (above) — the binary searches no directories on its own. External
 tools are found on `PATH`. Verified on this machine:
 
 | Thing | Path / how it is found |
@@ -266,7 +330,7 @@ tools are found on `PATH`. Verified on this machine:
 | System GM soundfont | `/usr/share/soundfonts/FluidR3_GM.sf2` (also `FluidR3_GS.sf2`) for `--soundfont … --impl fluidsynth` |
 | `lilypond` | on `PATH` (`/usr/bin/lilypond` here); required by `pdf` only |
 | `sfizz_render`, `fluidsynth` | on `PATH`; required by `audio` according to `--impl`/extension |
-| `ffmpeg` | on `PATH`; not used by `rsn` itself — used to mix stems (below) |
+| `ffmpeg` | on `PATH`; not used by `rsn` itself — stem mixing is in-engine via `--mix-out`; ffmpeg remains for one-off external mixes |
 | SheetSage2 checkout | default `~/Projects/sheetsage2-cpu` (contains its `run_transcribe.py` runner); override with `--sheetsage2` or `$RSN_SHEETSAGE2` |
 | SheetSage2 interpreter | `--python`, else `$RSN_PYTHON`, else `python3` |
 | Studio song layout | default `--out-root` `~/Projects/reson8-studio/songs`; see that repo's `README.md` |
@@ -294,13 +358,12 @@ $RSN midi songs/<slug>/rsn/<slug>.rsn --check
 $RSN pdf songs/<slug>/rsn/<slug>.rsn -o songs/<slug>/pdf/<slug>.pdf --png
 $RSN midi songs/<slug>/rsn/<slug>.rsn -o songs/<slug>/midi/<slug>.mid --realize-chords
 
-# 5. Per-staff stems, then mix them with ffmpeg amix:
+# 5. Per-staff stems, mixed in-engine by --mix-out (fonts/gains from the
+# global config or flags; no ffmpeg step):
 $RSN audio songs/<slug>/rsn/<slug>.rsn --stems-dir songs/<slug>/audio/stems \
   --by-staff --realize-chords \
-  --soundfont ~/.local/share/sfz-libraries/SpanishClassicalGuitar/SpanishClassicalGuitar-20190618.sfz
-ffmpeg -i songs/<slug>/audio/stems/<stem-a>.wav -i songs/<slug>/audio/stems/<stem-b>.wav \
-  -filter_complex "[0:a][1:a]amix=inputs=2:normalize=0[aout]" -map "[aout]" \
-  songs/<slug>/audio/<slug>.wav
+  --soundfont ~/.local/share/sfz-libraries/SpanishClassicalGuitar/SpanishClassicalGuitar-20190618.sfz \
+  --mix-out songs/<slug>/audio/<slug>.wav
 ```
 
 Or the straight first pass in one command (steps 1–2 plus midi/pdf/stems;
