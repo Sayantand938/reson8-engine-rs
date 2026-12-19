@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None;
@@ -31,6 +31,8 @@ fn main(){
    "ly"=>{ exit(run_ly(&args[2..])); }
    "pdf"=>{ exit(run_pdf(&args[2..])); }
    "audio"=>{ exit(run_audio(&args[2..])); }
+   "transcribe"=>{ exit(run_transcribe(&args[2..])); }
+   "pipeline"=>{ exit(run_pipeline(&args[2..])); }
    "-h"|"--help"|"help"=>{ print_help(); }
    _=>{ eprintln!("rsn: unknown subcommand {:?}",cmd); print_help(); exit(2); }
  }
@@ -595,4 +597,519 @@ fn run_midi(args:&[String])->i32{
    let dir=p.parent().map(|d|d.to_path_buf()).unwrap_or_default(); dir.join(format!("{}.mid",stem)).to_string_lossy().to_string()
  });
  match std::fs::write(&outpath,&data){ Ok(_)=>{ println!("Wrote {}: {}",outpath,summary); 0 } Err(e)=>{ eprintln!("{}: cannot write the MIDI file: {}",outpath,e); 2 } }
+}
+// --- transcribe / pipeline -------------------------------------------------
+
+#[derive(Clone)]
+struct SlugOpts {
+    audio: String,
+    slug: String,
+    out_root: std::path::PathBuf,
+    sheetsage2_arg: Option<String>,
+    python_arg: Option<String>,
+    max_seconds: Option<String>,
+    device: Option<String>,
+    threads: Option<String>,
+    force: bool,
+    skip_pdf: bool,
+    skip_audio: bool,
+    soundfont: Option<String>,
+    soundfont_for: Vec<(String, String)>,
+    impl_arg: Option<String>,
+    by_staff: bool,
+}
+
+fn home_dir() -> std::path::PathBuf {
+    if let Some(h) = std::env::var_os("HOME") {
+        if !h.is_empty() { return std::path::PathBuf::from(h); }
+    }
+    std::path::PathBuf::from("/")
+}
+
+fn expand_tilde(s: &str) -> std::path::PathBuf {
+    if s == "~" {
+        home_dir()
+    } else if let Some(rest) = s.strip_prefix("~/") {
+        home_dir().join(rest)
+    } else {
+        std::path::PathBuf::from(s)
+    }
+}
+
+fn default_out_root() -> std::path::PathBuf {
+    home_dir().join("Projects").join("reson8").join("songs")
+}
+
+fn resolve_sheetsage2(arg: &Option<String>) -> std::path::PathBuf {
+    if let Some(a) = arg {
+        if !a.is_empty() { return expand_tilde(a); }
+    }
+    if let Ok(v) = std::env::var("RSN_SHEETSAGE2") {
+        if !v.is_empty() { return expand_tilde(&v); }
+    }
+    home_dir().join("Projects").join("sheetsage2-cpu")
+}
+
+fn resolve_python(arg: &Option<String>) -> String {
+    if let Some(a) = arg {
+        if !a.is_empty() { return a.clone(); }
+    }
+    if let Ok(v) = std::env::var("RSN_PYTHON") {
+        if !v.is_empty() { return v; }
+    }
+    "python3".to_string()
+}
+
+fn slug_dir_of(opts: &SlugOpts) -> std::path::PathBuf {
+    opts.out_root.join(&opts.slug)
+}
+
+fn parse_slug_args(args: &[String], cmd: &str, pipeline: bool) -> Result<SlugOpts, i32> {
+    let mut pos: Vec<String> = vec![];
+    let mut slug: Option<String> = None;
+    let mut out_root: Option<String> = None;
+    let mut sheetsage2_arg: Option<String> = None;
+    let mut python_arg: Option<String> = None;
+    let mut max_seconds: Option<String> = None;
+    let mut device: Option<String> = None;
+    let mut threads: Option<String> = None;
+    let mut force = false;
+    let mut skip_pdf = false;
+    let mut skip_audio = false;
+    let mut soundfont: Option<String> = None;
+    let mut soundfont_for_raw: Vec<String> = vec![];
+    let mut impl_arg: Option<String> = None;
+    let mut by_staff = false;
+
+    let value_flags = ["--slug", "--out-root", "--sheetsage2", "--python", "--max-seconds", "--device", "--threads"];
+    let pipeline_value_flags = ["--soundfont", "--soundfont-for", "--impl"];
+
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].clone();
+        if a == "-h" || a == "--help" {
+            print_help();
+            return Err(0);
+        }
+        if let Some((key, val)) = a.split_once('=') {
+            if key.starts_with("--") {
+                match key {
+                    "--slug" => slug = Some(val.to_string()),
+                    "--out-root" => out_root = Some(val.to_string()),
+                    "--sheetsage2" => sheetsage2_arg = Some(val.to_string()),
+                    "--python" => python_arg = Some(val.to_string()),
+                    "--max-seconds" => max_seconds = Some(val.to_string()),
+                    "--device" => device = Some(val.to_string()),
+                    "--threads" => threads = Some(val.to_string()),
+                    "--soundfont" if pipeline => soundfont = Some(val.to_string()),
+                    "--soundfont-for" if pipeline => soundfont_for_raw.push(val.to_string()),
+                    "--impl" if pipeline => impl_arg = Some(val.to_string()),
+                    _ => {
+                        eprintln!("rsn {}: error: unrecognized arguments: {}", cmd, a);
+                        return Err(2);
+                    }
+                }
+                i += 1;
+                continue;
+            }
+        }
+        match a.as_str() {
+            "--force" => force = true,
+            "--skip-pdf" if pipeline => skip_pdf = true,
+            "--skip-audio" if pipeline => skip_audio = true,
+            "--by-staff" if pipeline => by_staff = true,
+            s if value_flags.contains(&s) || (pipeline && pipeline_value_flags.contains(&s)) => {
+                i += 1;
+                if i >= args.len() {
+                    eprintln!("rsn {}: argument {}: expected one argument", cmd, s);
+                    return Err(2);
+                }
+                let v = args[i].clone();
+                match s {
+                    "--slug" => slug = Some(v),
+                    "--out-root" => out_root = Some(v),
+                    "--sheetsage2" => sheetsage2_arg = Some(v),
+                    "--python" => python_arg = Some(v),
+                    "--max-seconds" => max_seconds = Some(v),
+                    "--device" => device = Some(v),
+                    "--threads" => threads = Some(v),
+                    "--soundfont" => soundfont = Some(v),
+                    "--soundfont-for" => soundfont_for_raw.push(v),
+                    "--impl" => impl_arg = Some(v),
+                    _ => unreachable!(),
+                }
+            }
+            s if s.starts_with('-') && s.len() > 1 => {
+                eprintln!("rsn {}: error: unrecognized arguments: {}", cmd, s);
+                return Err(2);
+            }
+            s => pos.push(s.to_string()),
+        }
+        i += 1;
+    }
+    if pos.is_empty() {
+        eprintln!("rsn {}: missing input", cmd);
+        return Err(2);
+    }
+    if pos.len() > 1 {
+        eprintln!("rsn {}: error: unrecognized arguments: {}", cmd, pos[1..].join(" "));
+        return Err(2);
+    }
+    let slug = match slug {
+        Some(s) if !s.is_empty() => s,
+        _ => {
+            eprintln!("rsn {}: --slug is required (pass --slug SLUG)", cmd);
+            return Err(2);
+        }
+    };
+    if slug == "." || slug == ".." || slug.contains('/') || slug.contains('\\') {
+        eprintln!("rsn {}: error: argument --slug: invalid slug {:?} (must be a plain directory name, no path separators)", cmd, slug);
+        return Err(2);
+    }
+    if let Some(d) = &device {
+        if d != "cpu" && d != "cuda" {
+            eprintln!("rsn {}: error: argument --device: invalid choice: '{}' (choose from 'cpu', 'cuda')", cmd, d);
+            return Err(2);
+        }
+    }
+    if let Some(m) = &max_seconds {
+        match m.parse::<f64>() {
+            Ok(v) if v.is_finite() && v >= 0.0 => {}
+            _ => {
+                eprintln!("rsn {}: error: argument --max-seconds: invalid value: '{}' (expected a non-negative number)", cmd, m);
+                return Err(2);
+            }
+        }
+    }
+    if let Some(t) = &threads {
+        match t.parse::<u64>() {
+            Ok(v) if v > 0 => {}
+            _ => {
+                eprintln!("rsn {}: error: argument --threads: invalid value: '{}' (expected a positive integer)", cmd, t);
+                return Err(2);
+            }
+        }
+    }
+    if let Some(im) = &impl_arg {
+        if im != "sfizz" && im != "fluidsynth" {
+            eprintln!("rsn {}: error: argument --impl: invalid choice: '{}' (choose from 'sfizz', 'fluidsynth')", cmd, im);
+            return Err(2);
+        }
+    }
+    let mut soundfont_for: Vec<(String, String)> = vec![];
+    for raw in &soundfont_for_raw {
+        match raw.split_once('=') {
+            Some((part, p)) if !part.is_empty() && !p.is_empty() => soundfont_for.push((part.to_string(), p.to_string())),
+            _ => {
+                eprintln!("rsn {}: error: argument --soundfont-for: expected PART=PATH, got {:?}", cmd, raw);
+                return Err(2);
+            }
+        }
+    }
+    Ok(SlugOpts {
+        audio: pos[0].clone(),
+        slug,
+        out_root: match &out_root {
+            Some(r) if !r.is_empty() => expand_tilde(r),
+            _ => default_out_root(),
+        },
+        sheetsage2_arg,
+        python_arg,
+        max_seconds,
+        device,
+        threads,
+        force,
+        skip_pdf,
+        skip_audio,
+        soundfont,
+        soundfont_for,
+        impl_arg,
+        by_staff,
+    })
+}
+
+fn list_dir_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = vec![];
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            names.push(e.file_name().to_string_lossy().to_string());
+        }
+    }
+    names.sort();
+    names
+}
+
+fn do_transcribe(opts: &SlugOpts) -> Result<(), (i32, String)> {
+    let sheetsage2_dir = resolve_sheetsage2(&opts.sheetsage2_arg);
+    let script = sheetsage2_dir.join("run_transcribe.py");
+    let python = resolve_python(&opts.python_arg);
+
+    let mut problems: Vec<String> = vec![];
+    if !std::path::Path::new(&opts.audio).is_file() {
+        problems.push(format!("audio file not found: {} (pass an existing audio file as the first argument)", opts.audio));
+    }
+    if !sheetsage2_dir.is_dir() {
+        problems.push(format!("SheetSage2 directory not found: {} (set --sheetsage2 PATH or the RSN_SHEETSAGE2 env var; default ~/Projects/sheetsage2-cpu)", sheetsage2_dir.display()));
+    } else if !script.is_file() {
+        problems.push(format!("SheetSage2 runner not found: {} (set --sheetsage2 PATH or the RSN_SHEETSAGE2 env var to a SheetSage2 checkout containing run_transcribe.py)", script.display()));
+    }
+    let python_ok = if python.contains('/') {
+        std::path::Path::new(&python).is_file()
+    } else {
+        which(&python).is_some()
+    };
+    if !python_ok {
+        problems.push(format!("Python interpreter not found: {} (set --python PATH or the RSN_PYTHON env var, or install Python and put it on PATH)", python));
+    }
+    if !problems.is_empty() {
+        let numbered: Vec<String> = problems.iter().enumerate().map(|(idx, p)| format!("  {}. {}", idx + 1, p)).collect();
+        return Err((1, format!("cannot run SheetSage2 transcription:\n{}", numbered.join("\n"))));
+    }
+
+    let slug_dir = slug_dir_of(opts);
+    let staging = slug_dir.join(".transcribe-tmp");
+    let keep = |msg: String| -> (i32, String) {
+        (1, format!("{}; staging kept at {}", msg, staging.display()))
+    };
+    if let Err(e) = std::fs::create_dir_all(&slug_dir) {
+        return Err((1, format!("cannot create {}: {}", slug_dir.display(), e)));
+    }
+    if staging.exists() {
+        if let Err(e) = std::fs::remove_dir_all(&staging) {
+            return Err((1, format!("cannot clear staging directory {}: {}", staging.display(), e)));
+        }
+    }
+    if let Err(e) = std::fs::create_dir_all(&staging) {
+        return Err((1, format!("cannot create staging directory {}: {}", staging.display(), e)));
+    }
+
+    let mut cmd = std::process::Command::new(&python);
+    cmd.arg(&script).arg(&opts.audio).arg("--output").arg(&staging);
+    if let Some(m) = &opts.max_seconds { cmd.arg("--max-seconds").arg(m); }
+    if let Some(d) = &opts.device { cmd.arg("--device").arg(d); }
+    if let Some(t) = &opts.threads { cmd.arg("--threads").arg(t); }
+    match cmd.status() {
+        Ok(status) => {
+            if !status.success() {
+                return Err(keep(format!("SheetSage2 transcription failed (exit {})", status.code().unwrap_or(-1))));
+            }
+        }
+        Err(e) => {
+            return Err(keep(format!("failed to run Python interpreter {} on {}: {}", python, script.display(), e)));
+        }
+    }
+
+    let score_path = staging.join("score.abc");
+    let score_bytes = std::fs::read(&score_path).unwrap_or_default();
+    if score_bytes.is_empty() {
+        let names = list_dir_names(&staging);
+        let listing = if names.is_empty() { "(empty)".to_string() } else { names.join(", ") };
+        return Err(keep(format!("SheetSage2 finished but {} is missing or empty; staging contents: [{}]", score_path.display(), listing)));
+    }
+
+    let abc_dir = slug_dir.join("abc");
+    if let Err(e) = std::fs::create_dir_all(&abc_dir) {
+        return Err(keep(format!("cannot create {}: {}", abc_dir.display(), e)));
+    }
+    let abc_target = abc_dir.join(format!("{}.abc", opts.slug));
+    if abc_target.is_file() {
+        match std::fs::read(&abc_target) {
+            Ok(existing) if existing == score_bytes => {
+                println!("note: {} already exists and is identical; kept", abc_target.display());
+            }
+            Ok(_) if !opts.force => {
+                return Err(keep(format!("{} already exists, refusing to overwrite original (use --force to replace)", abc_target.display())));
+            }
+            Ok(_) => {
+                if let Err(e) = std::fs::copy(&score_path, &abc_target) {
+                    return Err(keep(format!("cannot install {}: {}", abc_target.display(), e)));
+                }
+            }
+            Err(e) => {
+                return Err(keep(format!("cannot read existing {}: {}", abc_target.display(), e)));
+            }
+        }
+    } else if let Err(e) = std::fs::copy(&score_path, &abc_target) {
+        return Err(keep(format!("cannot install {}: {}", abc_target.display(), e)));
+    }
+
+    let transcribe_dir = slug_dir.join("transcribe");
+    if let Err(e) = std::fs::create_dir_all(&transcribe_dir) {
+        return Err(keep(format!("cannot create {}: {}", transcribe_dir.display(), e)));
+    }
+    let mut artifacts: Vec<std::path::PathBuf> = vec![];
+    for name in ["melody.mid", "structure.lab", "tokens.json", "tokens.txt"] {
+        let src = staging.join(name);
+        if src.is_file() {
+            let dest = transcribe_dir.join(name);
+            if let Err(e) = std::fs::copy(&src, &dest) {
+                return Err(keep(format!("cannot install {}: {}", dest.display(), e)));
+            }
+            artifacts.push(dest);
+        }
+    }
+
+    if let Err(e) = std::fs::remove_dir_all(&staging) {
+        eprintln!("warning: could not remove staging directory {}: {}", staging.display(), e);
+    }
+    println!("slug\t{}", opts.slug);
+    println!("abc\t{}\tbytes={}", abc_target.display(), score_bytes.len());
+    for a in &artifacts {
+        let bytes = std::fs::metadata(a).map(|m| m.len()).unwrap_or(0);
+        println!("transcribe\t{}\tbytes={}", a.display(), bytes);
+    }
+    Ok(())
+}
+
+fn run_transcribe(args: &[String]) -> i32 {
+    let opts = match parse_slug_args(args, "transcribe", false) {
+        Ok(o) => o,
+        Err(code) => return code,
+    };
+    match do_transcribe(&opts) {
+        Ok(()) => 0,
+        Err((code, msg)) => {
+            eprintln!("rsn transcribe: {}", msg);
+            code
+        }
+    }
+}
+
+fn abc_to_rsn(abc_path: &std::path::Path, rsn_path: &std::path::Path, force: bool) -> Result<(), String> {
+    let text = std::fs::read_to_string(abc_path)
+        .map_err(|e| format!("{}: {}", abc_path.display(), e))?;
+    let abc_str = abc_path.to_string_lossy().to_string();
+    let tunes = rsn::abc::convert_abc(&text, &abc_str, None);
+    if tunes.is_empty() {
+        return Err(format!("{}: no tunes found", abc_path.display()));
+    }
+    if tunes.len() > 1 {
+        return Err(format!("{}: {} tunes found; pipeline expects a single-tune ABC file", abc_path.display(), tunes.len()));
+    }
+    let tune = &tunes[0];
+    for w in &tune.warnings { eprintln!("{}", w); }
+    if let Some(parent) = rsn_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {}", parent.display(), e))?;
+    }
+    if rsn_path.is_file() {
+        let existing = std::fs::read(rsn_path).map_err(|e| format!("{}: {}", rsn_path.display(), e))?;
+        if existing == tune.rsn.as_bytes() {
+            println!("note: {} already exists and is identical; kept", rsn_path.display());
+            return Ok(());
+        }
+        if !force {
+            return Err(format!("{} already exists, refusing to overwrite original (use --force to replace)", rsn_path.display()));
+        }
+    }
+    std::fs::write(rsn_path, &tune.rsn).map_err(|e| format!("{}: {}", rsn_path.display(), e))?;
+    println!("Wrote {}: {}", rsn_path.display(), tune.title);
+    Ok(())
+}
+
+fn rsn_to_midi_file(rsn_path: &std::path::Path, mid_path: &std::path::Path) -> Result<(), String> {
+    let rsn_str = rsn_path.to_string_lossy().to_string();
+    let mut conv = match Converter::from_path(&rsn_str) {
+        Ok(c) => c,
+        Err(e) => {
+            if e.code == "IO" { return Err(format!("{}: {}", rsn_str, e.message)); }
+            return Err(e.format());
+        }
+    };
+    let data = match conv.convert() {
+        Ok(d) => d,
+        Err(e) => return Err(e.format()),
+    };
+    for w in &conv.warnings { eprintln!("{}", w); }
+    if let Some(parent) = mid_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {}", parent.display(), e))?;
+    }
+    std::fs::write(mid_path, &data).map_err(|e| format!("{}: cannot write the MIDI file: {}", mid_path.display(), e))?;
+    println!("Wrote {}: {} notes, {} bars played ({} written), {:.1} s", mid_path.display(), conv.stats_notes, conv.stats_bars_played, conv.stats_bars_written, conv.stats_seconds);
+    Ok(())
+}
+
+fn run_pipeline(args: &[String]) -> i32 {
+    let opts = match parse_slug_args(args, "pipeline", true) {
+        Ok(o) => o,
+        Err(code) => return code,
+    };
+    let slug_dir = slug_dir_of(&opts);
+    let abc_path = slug_dir.join("abc").join(format!("{}.abc", opts.slug));
+    let rsn_path = slug_dir.join("rsn").join(format!("{}.rsn", opts.slug));
+    let mid_path = slug_dir.join("rsn").join(format!("{}.mid", opts.slug));
+    let pdf_path = slug_dir.join("pdf").join(format!("{}.pdf", opts.slug));
+    let audio_dir = slug_dir.join("audio");
+
+    println!("[1/5] transcribe");
+    if let Err((_, msg)) = do_transcribe(&opts) {
+        eprintln!("rsn pipeline: stage 1 (transcribe) failed: {}", msg);
+        return 1;
+    }
+
+    println!("[2/5] abc -> rsn");
+    if let Err(msg) = abc_to_rsn(&abc_path, &rsn_path, opts.force) {
+        eprintln!("rsn pipeline: stage 2 (abc -> rsn) failed: {}", msg);
+        return 1;
+    }
+
+    println!("[3/5] midi");
+    if let Err(msg) = rsn_to_midi_file(&rsn_path, &mid_path) {
+        eprintln!("rsn pipeline: stage 3 (midi) failed: {}", msg);
+        return 1;
+    }
+
+    if opts.skip_pdf {
+        println!("[4/5] pdf: skipped (--skip-pdf)");
+    } else if which("lilypond").is_none() {
+        println!("[4/5] pdf: skipped (lilypond not found on PATH)");
+        eprintln!("warning: lilypond not found on PATH; skipping pdf stage (install LilyPond (https://lilypond.org) to render PDFs, or use rsn ly to write the .ly file)");
+    } else {
+        println!("[4/5] pdf");
+        if let Some(parent) = pdf_path.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("rsn pipeline: stage 4 (pdf) failed: cannot create {}: {}", parent.display(), e);
+                return 1;
+            }
+        }
+        let code = run_pdf(&[rsn_path.to_string_lossy().to_string(), "-o".to_string(), pdf_path.to_string_lossy().to_string()]);
+        if code != 0 {
+            eprintln!("rsn pipeline: stage 4 (pdf) failed: rsn pdf exited with code {}", code);
+            return 1;
+        }
+    }
+
+    if opts.skip_audio {
+        println!("[5/5] audio: skipped (--skip-audio)");
+    } else if opts.soundfont.is_none() {
+        println!("[5/5] audio: skipped (no --soundfont supplied)");
+        eprintln!("warning: --soundfont not supplied; skipping audio stems stage (pass --soundfont PATH to render stems)");
+    } else {
+        println!("[5/5] audio");
+        let sf = opts.soundfont.clone().unwrap();
+        let code = run_audio_stems(
+            &rsn_path.to_string_lossy(),
+            &audio_dir.to_string_lossy(),
+            opts.by_staff,
+            "auto",
+            &sf,
+            &opts.soundfont_for,
+            opts.impl_arg.as_deref(),
+        );
+        if code != 0 {
+            eprintln!("rsn pipeline: stage 5 (audio) failed: rsn audio stems exited with code {}", code);
+            return 1;
+        }
+    }
+
+    println!("slug\t{}", opts.slug);
+    println!("abc\t{}", abc_path.display());
+    println!("rsn\t{}", rsn_path.display());
+    println!("midi\t{}", mid_path.display());
+    if pdf_path.is_file() {
+        println!("pdf\t{}", pdf_path.display());
+    }
+    if audio_dir.is_dir() {
+        println!("audio\t{}", audio_dir.display());
+    }
+    0
 }
