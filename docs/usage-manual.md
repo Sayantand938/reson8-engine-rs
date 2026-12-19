@@ -38,6 +38,7 @@ USAGE:
   rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]
   rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]
   rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]
+  rsn renumber <input.rsn> [-o out.rsn]
 ```
 
 Valued flags also accept the `--flag=value` form everywhere they accept
@@ -56,7 +57,7 @@ Verified against the binary (no other codes are produced):
 Two parser quirks worth knowing: `midi` and `abc` take the first positional
 argument as the input and do not reject unknown `--flags` (such a flag is
 treated as a positional, so it usually ends in an exit-2 file-not-found);
-`ly`, `pdf` and `audio` reject unrecognized dash-flags and extra
+`ly`, `pdf`, `audio` and `renumber` reject unrecognized dash-flags and extra
 positionals with exit 2.
 
 ## `rsn midi` — RSN to MIDI, and the checker
@@ -225,12 +226,29 @@ Takes all `transcribe` flags (same defaults and overwrite guard), plus:
   hand with `rsn midi … --realize-chords` / `rsn audio … --realize-chords`
   when you want the realized Chords parts.
 
+## `rsn renumber` — renumber bar groups in a legacy file
+
+`rsn renumber <input.rsn> [-o out.rsn]` renumbers bar groups 1..n by order.
+With no `-o` it edits the input in place (atomically, preserving its mode,
+and only when something changes); with `-o` it writes the result there and
+leaves the input untouched. It is a faithful port of the retired Python
+`renumber` (`scripts/rsn.py`, reson8-studio history): only the leading bar
+number on each numbered body line changes — spacing, comments, section
+headings and the `+++` header are preserved byte-for-byte, and the output
+ends with exactly one trailing newline. A voice line whose number does not
+match the ` <n> @ …` group it sits in is refused with exit 1
+(`<file>:<line>:1 error RSN-E301: bar … sits in the group of bar …; fix the
+grouping first (nothing written)`) and nothing is written. Renumbering is
+idempotent. The legacy `+++` format is not otherwise accepted by this
+binary (`rsn midi` on such a file fails with E301 before and after), so
+renumber's validation there is the grouping check itself. RSN 1.0 files
+(`rsn 1.0` first line) carry no explicit bar numbers — bars are positional
+— so renumber validates them (as `midi --check` would) and copies them
+unchanged; a validation failure is exit 1 and writes nothing. Usage and
+I/O errors are exit 2.
+
 ## Not in the binary
 
-- `renumber` (renumbering bar groups in an RSN file) is **not yet ported**:
-  there is no such subcommand (trying one is an exit-2 unknown subcommand).
-  To add or remove bars, edit whole groups in every voice by hand and
-  re-run `rsn midi <file> --check`.
 - There is no `humanize` subcommand or token. The only timing spread is
   the fixed 30 ms strum stagger (spec tab 14).
 - There is no intermediate-format conversion subcommand: the `.rsn` file is
@@ -317,4 +335,4 @@ $RSN audio examples/1-twinkle.rsn --stems-dir /tmp/stems \
 | `… already exists, refusing to overwrite original (use --force to replace)` | 1 | The existing ABC/RSN differs from the new one. Keep it (byte-identical files are kept automatically), move it aside, or re-run with `--force` to replace deliberately. |
 | `<file>:<line>:<col> error RSN-E…: …` | 1 | A validation error: fix that spot in the `.rsn` and re-run `rsn midi <file> --check`. Codes are listed in spec tab 11. |
 | SheetSage2 ABC export failed on off-grid notes (`transcribe` stops, staging dir `.transcribe-tmp/` kept) | 1 | Salvage procedure: see “Salvage caveat” in `~/Projects/reson8-studio/docs/rsn-format.md` — regenerate the ABC from the retained model output dropping the off-grid note(s), reinsert them by hand, back up as `<slug>.salvaged.bak`, install as `abc/<slug>.abc`, and re-run only the conversion/edit/render stages (do not re-run transcribe). Confirm any heuristic/off-grid relabel by ear. |
-| `rsn: unknown subcommand "…"` | 2 | Only `midi`, `abc`, `ly`, `pdf`, `audio`, `transcribe`, `pipeline` (plus help) exist. There is no `--version` and no `renumber` yet. |
+| `rsn: unknown subcommand "…"` | 2 | Only `midi`, `abc`, `ly`, `pdf`, `audio`, `transcribe`, `pipeline`, `renumber` (plus help) exist. There is no `--version`. |

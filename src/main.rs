@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]\n  rsn renumber <input.rsn> [-o out.rsn]\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>,bool){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None; let mut realize_chords=false;
@@ -34,6 +34,7 @@ fn main(){
    "audio"=>{ exit(run_audio(&args[2..])); }
    "transcribe"=>{ exit(run_transcribe(&args[2..])); }
    "pipeline"=>{ exit(run_pipeline(&args[2..])); }
+   "renumber"=>{ exit(run_renumber(&args[2..])); }
    "-h"|"--help"|"help"=>{ print_help(); }
    _=>{ eprintln!("rsn: unknown subcommand {:?}",cmd); print_help(); exit(2); }
  }
@@ -587,6 +588,92 @@ fn strip_ext(p:&str)->String{
    Some(d) if d>0=>p[..slash+d].to_string(),
    _=>p.to_string(),
  }
+}
+fn write_text_atomic(path: &str, text: &str) -> std::io::Result<()> {
+    // Python write_text: temp file beside the target, mode preserved, atomic replace.
+    let p = std::path::Path::new(path);
+    if let Some(parent) = p.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).map(|d| d.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+    let stem = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "rsn".to_string());
+    let tmp = dir.join(format!(".{}.tmp{}", stem, std::process::id()));
+    std::fs::write(&tmp, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(p) {
+            let mode = meta.permissions().mode() & 0o777;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode));
+        }
+    }
+    std::fs::rename(&tmp, p)
+}
+
+fn run_renumber(args: &[String]) -> i32 {
+    let mut pos: Vec<String> = vec![];
+    let mut out: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--output" => {
+                i += 1;
+                if i < args.len() { out = Some(args[i].clone()); } else { eprintln!("rsn renumber: argument -o/--output: expected one argument"); return 2; }
+            }
+            s if s.starts_with("--output=") => { out = Some(s["--output=".len()..].to_string()); }
+            "-h" | "--help" => { print_help(); return 0; }
+            s if s.starts_with('-') && s.len() > 1 => { eprintln!("rsn renumber: error: unrecognized arguments: {}", s); return 2; }
+            s => pos.push(s.to_string()),
+        }
+        i += 1;
+    }
+    if pos.is_empty() { eprintln!("rsn renumber: missing input"); return 2; }
+    if pos.len() > 1 { eprintln!("rsn renumber: error: unrecognized arguments: {}", pos[1..].join(" ")); return 2; }
+    let input = pos[0].clone();
+    let text = match std::fs::read_to_string(&input) {
+        Ok(t) => t,
+        Err(e) => { eprintln!("{}: {}", input, strerror(&e)); return 2; }
+    };
+    let fixed: String = if rsn::renumber::is_legacy(&text) {
+        match rsn::renumber::renumber_text(&text) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("{}:{}:1 error RSN-E301: {}", input, e.line, e.message);
+                return 1;
+            }
+        }
+    } else {
+        // RSN 1.0 has no explicit bar numbers (bars are positional), so
+        // renumbering is the identity. Validate it like `midi --check`
+        // would, and copy the bytes unchanged.
+        let mut conv = match Converter::from_text(&input, &text) {
+            Ok(c) => c,
+            Err(e) => {
+                if e.code == "IO" { eprintln!("{}: {}", input, e.message); return 2; }
+                eprintln!("{}", e.format());
+                return 1;
+            }
+        };
+        if let Err(e) = conv.convert() {
+            eprintln!("{}", e.format());
+            return 1;
+        }
+        text.clone()
+    };
+    let dest = out.unwrap_or_else(|| input.clone());
+    let in_place = dest == input;
+    if in_place && fixed == text {
+        return 0;
+    }
+    match write_text_atomic(&dest, &fixed) {
+        Ok(()) => {
+            println!("wrote {} ({} bytes)", dest, fixed.len());
+            0
+        }
+        Err(e) => { eprintln!("{}: {}", dest, strerror(&e)); 2 }
+    }
 }
 fn run_midi(args:&[String])->i32{
  let (pos,out,check,_,realize_chords)=parse_args(args);
