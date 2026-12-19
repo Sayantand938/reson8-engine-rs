@@ -108,7 +108,7 @@ pub struct Converter{
  unsettled:Vec<Unsettled>,
  trem2_ctx:Option<(Item,F)>,
  slots:HashMap<String,BTreeMap<F,bool>>,
- pub stats_notes:usize, pub stats_tracks:usize, pub stats_bars_played:usize, pub stats_bars_written:usize, pub stats_seconds:f64,
+ pub stats_notes:usize, pub stats_tracks:usize, pub stats_bars_played:usize, pub stats_bars_written:usize, pub stats_seconds:f64, pub stats_end_tick:i128,
 }
 #[derive(Clone,Debug)]
 pub struct StemInfo{ pub part_id:String, pub staff_id:Option<String>, pub name:String, pub notes:usize }
@@ -146,7 +146,7 @@ impl Converter{
    }
    let title_val=fields.get("title").map(|v|yaml_string(v)).unwrap_or_default();
    let title=if title_val.is_empty(){None}else{Some(title_val)};
-   Ok(Converter{ path:path.to_string(), warnings:vec![], warned:HashSet::new(), lines, fields, title, parts:vec![], staves:vec![], motifs:HashMap::new(), expanded:HashMap::new(), motif_text:0, kit:gm_drums(), bars:vec![], pending:vec![], pickup:None, implicit:false, sys_entries:vec![], vmax:HashMap::new(), sstate:HashMap::new(), vstates:vec![], vstate_ids:vec![], records:vec![], g_key:vec![0;7], g_time:TimeSig::Sig(4,4), g_tempo:120.0, g_transpose:0, feel:None, slurs:vec![], tabs:HashMap::new(), grace_at:None, cur_src:Src::at(path,1), bar:0, arena:vec![], unsettled:vec![], trem2_ctx:None, slots:HashMap::new(), stats_notes:0, stats_tracks:0, stats_bars_played:0, stats_bars_written:0, stats_seconds:0.0 })
+   Ok(Converter{ path:path.to_string(), warnings:vec![], warned:HashSet::new(), lines, fields, title, parts:vec![], staves:vec![], motifs:HashMap::new(), expanded:HashMap::new(), motif_text:0, kit:gm_drums(), bars:vec![], pending:vec![], pickup:None, implicit:false, sys_entries:vec![], vmax:HashMap::new(), sstate:HashMap::new(), vstates:vec![], vstate_ids:vec![], records:vec![], g_key:vec![0;7], g_time:TimeSig::Sig(4,4), g_tempo:120.0, g_transpose:0, feel:None, slurs:vec![], tabs:HashMap::new(), grace_at:None, cur_src:Src::at(path,1), bar:0, arena:vec![], unsettled:vec![], trem2_ctx:None, slots:HashMap::new(), stats_notes:0, stats_tracks:0, stats_bars_played:0, stats_bars_written:0, stats_seconds:0.0, stats_end_tick:0 })
  }
  pub fn warn(&mut self,code:&str,msg:&str,src:Src){
    let key=format!("{}|{}|{}:{}:{}",code,msg,src.file,src.line,src.col);
@@ -1391,7 +1391,7 @@ pub fn build_stems(&mut self, mode:StemMode)->Res<Vec<(StemInfo,Vec<u8>)>>{
    let mut secs=0.0f64; let mut last_t=F::zero(); let mut q=120.0f64;
    let mut sorted_tempos=tempos.clone(); sorted_tempos.sort_by(|a,b|a.0.cmp(&b.0));
    for (t,qq) in sorted_tempos{ secs+=(t-last_t).to_f64()*4.0*60.0/q; last_t=t; q=qq; }
-   secs+=(end_time-last_t).to_f64()*4.0*60.0/q; self.stats_seconds=secs;
+   secs+=(end_time-last_t).to_f64()*4.0*60.0/q; self.stats_seconds=secs; self.stats_end_tick=tick(end_time);
    if mode==StemMode::All{
      let mut tracks=vec![ev0]; tracks.extend(unit_tracks);
      let info=StemInfo{part_id:String::new(),staff_id:None,name:String::new(),notes:self.stats_notes};
