@@ -252,4 +252,312 @@ fn test_multiple_tunes_and_selection() {
     let only = convert_abc(&text, "multi.abc", Some("8"));
     let titles: Vec<String> = only.iter().map(|t| t.title.clone()).collect();
     assert_eq!(titles, vec!["Second Short Tune"]);
+}// ---- FormerLimits (Python test_abc2rsn.FormerLimits) ----
+#[test]
+fn test_voice_overlay_becomes_second_voice() {
+    let abc = tune("c d e f & C2 G,2|g4|]");
+    let rsn = abc_convert(&abc).rsn;
+    assert!(norm(&rsn).contains(".v2: | c4 g3 | s |]"), "rsn={}", rsn);
+    let n = abc_midi_notes(&rsn);
+    assert!(n.iter().any(|x| x.0==0.0 && x.2==60), "n={:?}", n);
+    assert!(n.iter().any(|x| x.0==2.0 && x.2==55), "n={:?}", n);
+    assert_eq!(n.len(), 7);
+}
+#[test]
+fn test_short_overlay_is_padded_and_two_overlays() {
+    let abc = tune("c4 & E & G,2|]");
+    let rsn = abc_convert(&abc).rsn;
+    assert!(rsn.contains(".v2:"), "rsn={}", rsn);
+    assert!(rsn.contains(".v3:"), "rsn={}", rsn);
+    let mut ps: Vec<i128> = abc_midi_notes(&rsn).iter().map(|x| x.2).collect();
+    ps.sort();
+    assert_eq!(ps, vec![55,64,72]);
+}
+#[test]
+fn test_overlay_shares_bar_accidentals() {
+    let rsn = abc_convert(&tune("^F G A B & F4|]")).rsn;
+    assert!(norm(&rsn).contains(".v2: | f4 |"), "rsn={}", rsn);
+    let n = abc_midi_notes(&rsn);
+    assert!(!n.iter().any(|x| x.2==65), "n={:?}", n);
+}
+#[test]
+fn test_user_decorations() {
+    let abc = tune_h("WC tD E F|", "M:4/4\nL:1/4\nU:W=!fermata!\nU:t=!accent!\nK:C");
+    let rsn = abc_convert(&abc).rsn;
+    assert!(rsn.contains("c4\\fermata"), "rsn={}", rsn);
+    assert!(rsn.contains("d4>"), "rsn={}", rsn);
+}
+#[test]
+fn test_static_and_transposing_macros() {
+    let abc = tune_h("~B2 ~d2|!fill!c4|", "M:4/4\nL:1/4\nm: ~n2 = (3o/n/m/ n\nm: !fill! = {AG}\nK:C");
+    assert_eq!(abc_pitches(&abc), vec![72,71,69,71,76,74,72,74,69,67,72]);
+    assert!(abc_convert(&abc).rsn.contains("\\grace[a4 g4] c5"), "rsn={}", abc_convert(&abc).rsn);
+}
+#[test]
+fn test_microtones_any_size_and_bar_persistence() {
+    let abc = tune("^3/4C C =C ^/D|_1/4E E E F|");
+    let rsn = abc_convert(&abc).rsn;
+    assert!(rsn.contains("c4<+75> c4<+75> cn4 d4<+50>"), "rsn={}", rsn);
+    assert!(rsn.contains("e4<-25> e4<-25> e4<-25> f4"), "rsn={}", rsn);
+    let data = convert_bytes(&rsn);
+    let mf = parse_midi(&data);
+    let bends: Vec<i128> = bend_values(&mf).into_iter().filter(|v| *v!=0).collect();
+    assert_eq!(bends, vec![3072,3072,2048,-1024,-1024,-1024]);
+}
+#[test]
+fn test_syllable_on_tied_note_is_kept_with_plus() {
+    let abc = tune("C2- C2|D4|\nw:la la so");
+    let t = abc_convert(&abc);
+    assert!(norm(&t.rsn).contains("ly: | la +la | so |"), "rsn={}", t.rsn);
+    assert_eq!(t.warnings, Vec::<String>::new());
+}
+#[test]
+fn test_hold_on_tied_note_needs_no_plus() {
+    let rsn = abc_convert(&tune("C2- C2|D4|\nw:la _ so")).rsn;
+    assert!(norm(&rsn).contains("ly: | la | so |"), "rsn={}", rsn);
+}
+// ---- Regressions (Python test_abc2rsn.Regressions) ----
+#[test]
+fn test_key_change_at_bar_start_applies_to_that_bar() {
+    let t = abc_convert(&tune("[K:D]=F4-|F4|"));
+    assert!(t.rsn.contains("\\key D fn4~ | fn4 |"), "rsn={}", t.rsn);
+    let got: Vec<(f64,bool,i128)> = abc_midi_notes(&t.rsn).iter().map(|n| (n.0, n.1>4.0, n.2)).collect();
+    assert_eq!(got, vec![(0.0,true,65)]);
+    assert!(abc_convert(&tune("[K:D]^/F4|F4|")).rsn.contains("\\key D fn4<+50> | f4 |"), "rsn={}", abc_convert(&tune("[K:D]^/F4|F4|")).rsn);
+    assert_eq!(abc_pitches(&tune("C4|[K:D]Z|=F2 F2|F4|")), vec![60,65,65,66]);
+}
+#[test]
+fn test_text_below_staff_after_a_command() {
+    let rsn = abc_convert(&tune("!p!\"_soft\"C !trill!\"_x\"\"^y\"(D E) F|")).rsn;
+    assert!(rsn.contains("c4_\"soft\"\\p"), "rsn={}", rsn);
+    assert!(rsn.contains("(d4_\"x\"^\"y\"\\trill e4)"), "rsn={}", rsn);
+    assert_eq!(abc_midi_notes(&rsn).len(), 10);
+}
+#[test]
+fn test_marks_before_a_bar_line_stay_in_their_bar() {
+    let abc = tune("C D E F !fine!|G4|A4 !D.C.alfine!|]");
+    let t = abc_convert(&abc);
+    assert!(t.rsn.contains("f4\\fine | g4 | a4\\dc.alfine |]"), "rsn={}", t.rsn);
+    assert_eq!(t.warnings, Vec::<String>::new());
+    assert_eq!(abc_pitches(&abc), vec![60,62,64,65,67,69,60,62,64,65]);
+    assert!(abc_convert(&tune("C4|] !D.C.!")).rsn.contains("c4\\dc |]"), "rsn={}", abc_convert(&tune("C4|] !D.C.!")).rsn);
+    assert!(abc_convert(&tune("Z2!fine!|D4|")).rsn.contains("| R | R\\fine | d4 |"), "rsn={}", abc_convert(&tune("Z2!fine!|D4|")).rsn);
+    assert!(abc_convert(&tune("C4!segno!|D4|")).rsn.contains("| c4 | d4\\segno |"), "rsn={}", abc_convert(&tune("C4!segno!|D4|")).rsn);
+}
+#[test]
+fn test_leftover_marks_are_warned() {
+    let t = abc_convert(&tune("C4!segno!\"^end\"|]"));
+    assert!(t.warnings.iter().any(|w| w.contains("no note after \\segno, ^\"end\"")), "warnings={:?}", t.warnings);
+}
+#[test]
+fn test_jump_without_target_is_dropped_with_warning() {
+    for mark in ["D.S.", "dacoda"] {
+        let t = abc_convert(&tune(&format!("C4!{}!|D4|", mark)));
+        assert!(t.warnings.iter().any(|w| w.contains("to go with it; dropped")), "mark={} warnings={:?}", mark, t.warnings);
+        abc_midi_notes(&t.rsn);
+    }
+}
+#[test]
+fn test_duplicate_and_unsafe_tune_numbers_get_their_own_files() {
+    let bin = env!("CARGO_BIN_EXE_rsn");
+    let dir = std::env::temp_dir().join(format!("rsn-abc-dup-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("s.abc");
+    let body: Vec<String> = [("1","A"),("1","B"),("1/2","C"),("../x","D"),("1-2","E")].iter().map(|(x,t)| format!("X:{}\nT:{}\nK:C\nC8|\n", x, t)).collect();
+    std::fs::write(&src, body.join("\n")).unwrap();
+    let out = std::process::Command::new(bin).arg("abc").arg(&src).current_dir(&dir).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(out.status.code(), Some(0), "err={}", err);
+    let mut titles: std::collections::BTreeMap<String,String> = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        let p = e.path();
+        if p.extension().map(|x| x=="rsn").unwrap_or(false) {
+            let content = std::fs::read_to_string(&p).unwrap();
+            if let Some(i) = content.find("title: \"") {
+                let rest = &content[i + "title: \"".len()..];
+                let first = rest.chars().next().unwrap().to_string();
+                titles.insert(p.file_name().unwrap().to_string_lossy().to_string(), first);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let want: std::collections::BTreeMap<String,String> = [("s-1.rsn","A"),("s-1-2.rsn","B"),("s-1_2.rsn","C"),("s-x.rsn","D"),("s-1-2-2.rsn","E")].iter().map(|(k,v)| (k.to_string(), v.to_string())).collect();
+    assert_eq!(titles, want);
+    assert!(err.contains("X:1 is repeated"), "err={}", err);
+}
+#[test]
+fn test_music_line_starting_with_note_and_repeat() {
+    assert_eq!(abc_pitches(&tune("|:C D E F|\nE:|")), vec![60,62,64,65,64,60,62,64,65,64].into_iter().collect::<Vec<_>>().into_iter().take(10).collect::<Vec<_>>());
+    assert_eq!(abc_pitches(&tune("C4|\nE::F|")), vec![60,64,60,64,65]);
+    assert!(abc_convert(&tune("C4|\nN:x")).rsn.contains("notes: \"x\""), "rsn={}", abc_convert(&tune("C4|\nN:x")).rsn);
+}
+#[test]
+fn test_repeat_count_from_colons() {
+    assert_eq!(abc_pitches(&tune("|::C4::|D4|")), vec![60,60,60,62]);
+    assert!(abc_convert(&tune("|:::C4:::|D4|")).rsn.contains(":|x4"), "rsn={}", abc_convert(&tune("|:::C4:::|D4|")).rsn);
+    assert_eq!(abc_pitches(&tune("|:C4:::D4:|")), vec![60,60,60,62,62]);
+    let t = abc_convert(&tune("|::C4:|"));
+    assert!(t.warnings.iter().any(|w| w.contains("start repeat asks for 3")), "warnings={:?}", t.warnings);
+    assert_eq!(abc_pitches(&tune("|::C4:|")), vec![60,60,60]);
+}
+#[test]
+fn test_repeat_count_with_endings() {
+    let abc = tune("|::C4|1,2 D4::|3 E4|]");
+    assert_eq!(abc_pitches(&abc), vec![60,62,60,62,60,64]);
+    assert_eq!(abc_convert(&abc).warnings, Vec::<String>::new());
+    let t = abc_convert(&tune("|:C4|1 D4::|\n|2 E4|]"));
+    assert!(t.warnings.iter().any(|w| w.contains("endings are used")), "warnings={:?}", t.warnings);
+    let ps: Vec<i128> = abc_midi_notes(&t.rsn).iter().map(|x| x.2).collect();
+    assert_eq!(ps, vec![60,62,60,64]);
+}
+#[test]
+fn test_file_header_fields_apply_to_every_tune() {
+    let text = "L:1/16\nC:File\nU:W=!fermata!\nV:9\n\nX:1\nT:A\nM:1/4\nK:C\nWCDEF|\n\nL:1/2\n\nX:2\nT:B\nC:Own\nL:1/8\nM:2/4\nK:C\nCDEF|\n";
+    let tunes = convert_abc(text, "test.abc", None);
+    assert_eq!(tunes.len(), 2);
+    let a = &tunes[0]; let b = &tunes[1];
+    assert!(a.rsn.contains("| c4\\fermata d4 e4 f4 |"), "a.rsn={}", a.rsn);
+    assert_eq!(onsets_of_rsn(&a.rsn), vec![0.0,0.25,0.5,0.75]);
+    assert!(a.rsn.contains("composer: \"File\""), "a.rsn={}", a.rsn);
+    assert!(a.warnings.iter().any(|w| w.contains("V: field in the file header")), "a.warnings={:?}", a.warnings);
+    assert!(b.rsn.contains("composer: \"Own\""), "b.rsn={}", b.rsn);
+    assert_eq!(onsets_of_rsn(&b.rsn), vec![0.0,0.5,1.0,1.5]);
+}
+#[test]
+fn test_lyrics_and_text_with_rsn_syntax() {
+    let t = abc_convert(&tune("C D E F|\nw:a//b c\\d //e f"));
+    assert!(t.rsn.contains("ly: | \"a//b\" \"c\\\\d\" \"//e\" f |"), "rsn={}", t.rsn);
+    assert_eq!(abc_midi_notes(&t.rsn).len(), 4);
+    let t = abc_convert(&tune("\"C//E\"C \"^$a\"D \"$b\"E F|\nw:$5 y"));
+    assert!(t.warnings.iter().any(|w| w.contains("motif")), "warnings={:?}", t.warnings);
+    assert_eq!(abc_midi_notes(&t.rsn).len(), 4);
+    abc_midi_notes(&abc_convert(&tune_h("C4|", "M:4/4\nL:1/4\nQ:\"a\\\\\" 1/4=90\nK:C")).rsn);
+}
+#[test]
+fn test_title_reaches_midi_unchanged() {
+    // Python: Converter(title from RSN frontmatter).convert(); conv.title == title
+    for title in ["The \"Lark", "\"Quoted\"", "'Twas", "Rock 'n'", "back \\ slash", "a // b", "Plain"] {
+        let abc = format!("X:1\nT:{}\nK:C\nC8|\n", title);
+        let rsn = abc_convert(&abc).rsn;
+        let mut conv = rsn::convert::Converter::from_text("t.rsn", &rsn).unwrap();
+        conv.convert().unwrap();
+        assert_eq!(conv.title.as_deref(), Some(title), "title={:?} rsn={}", title, rsn);
+    }
+}
+#[test]
+fn test_pitches_outside_the_range_are_moved_with_warning() {
+    let t = abc_convert(&tune("C,,,,, C,,,, c''''' ^g''''|"));
+    assert!(t.rsn.contains("| c0 c0 c9 g#8 |"), "rsn={}", t.rsn);
+    assert_eq!(t.warnings.iter().filter(|w| w.contains("outside the range")).count(), 3, "warnings={:?}", t.warnings);
+    let ps: Vec<i128> = abc_midi_notes(&t.rsn).iter().map(|x| x.2).collect();
+    assert_eq!(ps, vec![12,12,120,116]);
+    assert_eq!(abc_convert(&tune("C,,,, g''''|")).warnings, Vec::<String>::new());
+}
+#[test]
+fn test_large_microtones_are_warned() {
+    let t = abc_convert(&tune("^5/2C _2/1D ^30/1E F|"));
+    assert!(t.rsn.contains("| c4<+250> d4<-200> e4<+1200> f4 |"), "rsn={}", t.rsn);
+    assert_eq!(t.warnings.iter().filter(|w| w.contains("plays at most 200")).count(), 2, "warnings={:?}", t.warnings);
+    assert_eq!(t.warnings.iter().filter(|w| w.contains("limited to 1200")).count(), 1, "warnings={:?}", t.warnings);
+}
+#[test]
+fn test_tie_without_a_target_is_dropped_with_warning() {
+    let lost = "reaches no note of the same pitch; dropped";
+    check_repair("C4-|D4|", "| c4 | d4 |", &["test.abc:6: warning: tie after c4 reaches no note of the same pitch; dropped"]);
+    check_repair("C4-|]", "| c4 |]", &[lost]);
+    check_repair("C2- z2|C4|", "| c4 r | c4 |", &[lost]);
+    check_repair("^F4-|=F4|", "| f#4 | fn4 |", &[lost]);
+    check_repair("[CEG]4-|[CE]4|", "| [c4~,e4~,g4] | [c4,e4] |", &["tie after g4 reaches no note of the same pitch; dropped"]);
+    check_repair("C4 & E4-|C4|", ".v2: | e4 | s |", &["tie after e4 reaches no note of the same pitch; dropped"]);
+}
+#[test]
+fn test_tie_is_checked_in_play_order() {
+    let lost = "reaches no note of the same pitch; dropped";
+    check_repair("|:D4|1 C4-:|2 C4|]", "|: d4 |1 c4 :|2 c4 |]", &[lost]);
+    check_repair("|:C4|1 C4-:|2 C4|]", "|: c4 |1 c4~ :|2 c4 |]", &[]);
+    check_repair("|:D4|C4-|1 E4:|2 C4|]", "| c4~ |1 e4 :|2 c4 |]", &[]);
+    let n = check_repair("|:D4|1 ^F4-:|2 F4|]", "|1 f#4 :|2 f4 |]", &[lost]);
+    let ps: Vec<i128> = n.iter().map(|x| x.2).collect();
+    assert_eq!(ps, vec![62,66,62,65]);
+}
+#[test]
+fn test_lyrics_follow_a_dropped_tie() {
+    let t = abc_convert(&tune("|:D4|1 C4-:|2 C4|]\nw:a b _"));
+    assert!(norm(&t.rsn).contains("ly: | a | b | _ |"), "rsn={}", t.rsn);
+    let (conv, _) = convert(&t.rsn);
+    assert_eq!(conv.warnings, Vec::<String>::new());
+}
+#[test]
+fn test_unclosed_slur_is_dropped_with_warning() {
+    let lost = "slur start without a slur end; dropped";
+    check_repair("(C D E F|G4|]", "| c4 d4 e4 f4 | g4 |]", &[lost]);
+    check_repair("(C (D E) F|G4|]", "| c4 (d4 e4) f4 | g4 |]", &[lost]);
+    check_repair("(C D E F & G,4)|]", "| c4 d4 e4 f4 |]", &[lost, "slur end without a slur start"]);
+    check_repair("|:(C4|1 D4):|2 E4)|]", "|: (c4 |1 d4) :|2 e4) |]", &[]);
+    check_repair("|:C4|1 (D4:|2 E4)|]", "|: c4 |1 d4 :|2 e4 |]", &[lost, "slur end without a slur start"]);
+}
+#[test]
+fn test_open_hairpin_is_dropped_with_warning() {
+    let lost = "is never ended; dropped";
+    check_repair("!<(!C D E F|G4|]", "| c4 d4 e4 f4 | g4 |]", &[&format!("hairpin \\< {}", lost)]);
+    check_repair("!<(!C !>(!D E F|]", "| c4 d4 e4 f4 |]", &[&format!("hairpin \\< {}", lost), &format!("hairpin \\> {}", lost)]);
+    check_repair("!<(!C D !<)!E !>(!F|]", "| c4\\< d4 e4\\! f4 |]", &[&format!("hairpin \\> {}", lost)]);
+    check_repair("!<(!C D E F|!f!G4|]", "| c4\\< d4 e4 f4 | g4\\f |]", &[]);
+    check_repair("C D E !<(!F & !<)!C4|]", "| c4 d4 e4 f4 |]", &[&format!("hairpin \\< {}", lost)]);
+}
+#[test]
+fn test_overlay_accidentals_are_resolved_by_time() {
+    let t = abc_convert(&tune("c d e ^f & f4|]"));
+    assert!(t.rsn.contains("| c5 d5 e5 f#5 |]"), "rsn={}", t.rsn);
+    assert!(norm(&t.rsn).contains(".v2: | fn5 |]"), "rsn={}", t.rsn);
+    let got: Vec<(f64,i128)> = abc_midi_notes(&t.rsn).iter().map(|x| (x.0,x.2)).collect();
+    assert_eq!(got, vec![(0.0,72),(0.0,77),(1.0,74),(2.0,76),(3.0,78)]);
+    let t = abc_convert(&tune("c d e f & ^f2 z2|]"));
+    assert!(t.rsn.contains("| c5 d5 e5 f#?5 |]"), "rsn={}", t.rsn);
+    assert_eq!(abc_midi_notes(&t.rsn).iter().map(|x| (x.0,x.2)).collect::<Vec<_>>(), vec![(0.0,72),(0.0,78),(1.0,74),(2.0,76),(3.0,78)]);
+    let (conv, _) = convert(&t.rsn);
+    assert_eq!(conv.warnings, Vec::<String>::new());
+}
+#[test]
+fn test_bad_tuplet_is_ignored_with_warning() {
+    for bad in ["(0","(00","(0:2:3","(3:0","(3:0:3","(3:2:0","(1","(999999999","(3:999999999"] {
+        let t = abc_convert(&tune(&format!("{} C D E F|G4|]", bad)));
+        assert_eq!(t.warnings.len(), 1, "bad={} warnings={:?}", bad, t.warnings);
+        assert!(t.rsn.contains("| c4 d4 e4 f4 | g4 |]"), "bad={} rsn={}", bad, t.rsn);
+        let sts: Vec<f64> = abc_midi_notes(&t.rsn).iter().map(|x| x.0).collect();
+        assert_eq!(sts, vec![0.0,1.0,2.0,3.0,4.0], "bad={}", bad);
+    }
+    let big = format!("({} C D E F|G4|]", "9".repeat(5000));
+    let t = abc_convert(&tune(&big));
+    assert_eq!(t.warnings.len(), 1, "warnings={:?}", t.warnings);
+    assert!(t.rsn.contains("| c4 d4 e4 f4 | g4 |]"), "rsn={}", t.rsn);
+    for good in ["(4:4","(3:3:9","(1:1"] {
+        assert_eq!(abc_convert(&tune(&format!("{} C D E F|G4|]", good))).warnings, Vec::<String>::new(), "good={}", good);
+    }
+}
+#[test]
+fn test_malformed_tempo_is_skipped_with_warning() {
+    for value in ["9/21/4=60","1/0=60"] {
+        for abc in [tune_h("C4|", &format!("M:4/4\nL:1/4\nQ:{}\nK:C", value)), tune(&format!("C4|[Q:{}]D4|", value))] {
+            let t = abc_convert(&abc);
+            assert!(t.warnings.iter().any(|w| w.contains("unsupported tempo")), "value={} warnings={:?}", value, t.warnings);
+            assert!(!t.rsn.contains("tempo"), "rsn={}", t.rsn);
+            abc_midi_notes(&t.rsn);
+        }
+    }
+    let big = format!("{}/4=60", "1".repeat(400));
+    for abc in [tune_h("C4|", &format!("M:4/4\nL:1/4\nQ:{}\nK:C", big)), tune(&format!("C4|[Q:{}]D4|", big))] {
+        let t = abc_convert(&abc);
+        assert!(t.warnings.iter().any(|w| w.contains("unsupported tempo")), "warnings={:?}", t.warnings);
+        assert!(!t.rsn.contains("tempo"), "rsn={}", t.rsn);
+        abc_midi_notes(&t.rsn);
+    }
+    let quoted = "\"Fast\" 9/21/4=60";
+    for abc in [tune_h("C4|", &format!("M:4/4\nL:1/4\nQ:{}\nK:C", quoted)), tune(&format!("C4|[Q:{}]D4|", quoted))] {
+        let t = abc_convert(&abc);
+        assert!(t.warnings.iter().any(|w| w.contains("unsupported tempo")), "warnings={:?}", t.warnings);
+        assert!(!t.rsn.contains("tempo"), "rsn={}", t.rsn);
+        abc_midi_notes(&t.rsn);
+    }
+    assert!(abc_convert(&tune_h("C4|", "M:4/4\nL:1/4\nQ:1/8 1/8=120\nK:C")).rsn.contains("tempo 120"));
 }
