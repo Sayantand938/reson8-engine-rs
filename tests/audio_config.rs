@@ -264,3 +264,70 @@ fn impl_for_and_mix_out_validation() {
     let err = String::from_utf8_lossy(&o.stderr).to_string();
     assert!(err.contains("sfizz") && err.contains("choose from 'vst'"), "error must name the invalid impl and 'vst' choice: {}", err);
 }
+
+#[test]
+fn explicit_soundfont_still_gets_config_preset() {
+    // Regression: passing --soundfont explicitly suppressed the config
+    // preset in both single and stems resolution, so the VST helper
+    // rendered the plugin's empty default patch (silence, exit 0).
+    let dir = tmpdir("presetx");
+    let helper = dir.join("fake-helper.sh");
+    std::fs::write(&helper, "#!/bin/sh\necho \"$@\" >> \"$FAKE_HELPER_LOG\"\nprev=\"\"\nout=\"\"\nfor a in \"$@\"; do if [ \"$prev\" = \"--wav\" ]; then out=\"$a\"; fi; prev=\"$a\"; done\ncp \"$FAKE_WAV\" \"$out\"\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Minimal valid WAV (44-byte header, no frames) for the fake helper.
+    let mut wav: Vec<u8> = vec![];
+    wav.extend_from_slice(b"RIFF"); wav.extend_from_slice(&36u32.to_le_bytes());
+    wav.extend_from_slice(b"WAVE"); wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); wav.extend_from_slice(&48000u32.to_le_bytes());
+    wav.extend_from_slice(&96000u32.to_le_bytes()); wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes()); wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&0u32.to_le_bytes());
+    let blank = dir.join("blank.wav");
+    std::fs::write(&blank, &wav).unwrap();
+    std::fs::write(dir.join("preset-state.bin"), b"fake").unwrap();
+    let plugin = dir.join("plugin.vst3");
+    std::fs::write(&plugin, b"fake").unwrap();
+    let cfg = dir.join("cfg.toml");
+    std::fs::write(&cfg, format!("[defaults]\npreset = \"~/preset-state.bin\"\n\n[instruments.gm]\nimpl = \"vst\"\nsoundfont = \"{}\"\npreset = \"~/preset-state.bin\"\n\n[parts]\nmain = \"gm\"\n", plugin.display())).unwrap();
+    let src = dir.join("one.rsn");
+    std::fs::write(&src, "rsn 1.0\n---\ntitle: \"T\"\n---\nkey C time 4/4 tempo 100\n| c4 c4 g4 g4 |]\n").unwrap();
+    let log = dir.join("helper-args.log");
+    let run = |args: &[&str]| -> Output {
+        Command::new(bin()).args(args)
+            .env("RSN_CONFIG", cfg.to_str().unwrap())
+            .env("RSN_VST_RENDER", helper.to_str().unwrap())
+            .env("FAKE_HELPER_LOG", log.to_str().unwrap())
+            .env("FAKE_WAV", blank.to_str().unwrap())
+            .env("HOME", dir.to_str().unwrap())
+            .output().unwrap()
+    };
+    let o = run(&["audio", src.to_str().unwrap(), "-o", dir.join("out.wav").to_str().unwrap(), "--soundfont", plugin.to_str().unwrap(), "--impl", "vst"]);
+    assert!(o.status.success(), "single render failed: {}", String::from_utf8_lossy(&o.stderr));
+    let o = run(&["audio", src.to_str().unwrap(), "--stems-dir", dir.join("stems").to_str().unwrap(), "--soundfont", plugin.to_str().unwrap(), "--impl", "vst"]);
+    assert!(o.status.success(), "stems render failed: {}", String::from_utf8_lossy(&o.stderr));
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let expect = format!("--preset {}", dir.join("preset-state.bin").display());
+    assert!(logged.contains(&expect), "helper must receive the config preset even with explicit --soundfont; argv:\n{}", logged);
+
+    // But a config preset paired with a different plugin must NOT be
+    // forced onto an explicitly chosen different plugin.
+    let other = dir.join("sfizz.vst3");
+    std::fs::write(&other, b"fake").unwrap();
+    let decent = dir.join("DecentSampler.vst3");
+    std::fs::write(&decent, b"fake").unwrap();
+    let cfg2 = dir.join("cfg2.toml");
+    std::fs::write(&cfg2, format!("[defaults]\nsoundfont = \"{}\"\npreset = \"~/preset-state.bin\"\n", decent.display())).unwrap();
+    std::fs::write(&log, "").unwrap();
+    let o = Command::new(bin()).args(["audio", src.to_str().unwrap(), "-o", dir.join("out2.wav").to_str().unwrap(), "--soundfont", other.to_str().unwrap(), "--impl", "vst"])
+        .env("RSN_CONFIG", cfg2.to_str().unwrap())
+        .env("RSN_VST_RENDER", helper.to_str().unwrap())
+        .env("FAKE_HELPER_LOG", log.to_str().unwrap())
+        .env("FAKE_WAV", blank.to_str().unwrap())
+        .env("HOME", dir.to_str().unwrap())
+        .output().unwrap();
+    assert!(o.status.success(), "mismatched-plugin render failed: {}", String::from_utf8_lossy(&o.stderr));
+    let logged2 = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!logged2.contains("--preset"), "preset paired with a different plugin must not be passed; argv:\n{}", logged2);
+}

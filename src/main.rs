@@ -284,6 +284,26 @@ fn parse_gain(v: &str, ctx: &str) -> Result<f64, (i32, String)> {
 
 /// Resolve one stem's (soundfont, impl) from CLI > RSN header > global
 /// config [parts] instrument > CLI base > global [defaults] > inference.
+
+/// A config preset (Decent Sampler state) only applies to the plugin
+/// it was authored for: the paired soundfont from the same profile /
+/// [defaults], or any DecentSampler.vst3 bundle by name. Applying a
+/// Decent state to a different plugin (e.g. sfizz via --soundfont)
+/// fails loudly in the helper; applying none renders silence. A
+/// preset without a paired soundfont applies unconditionally.
+fn preset_paired_ok(font: &str, paired: Option<String>) -> bool {
+    match paired {
+        None => true,
+        Some(p) => {
+            let font_e = rsn::audiocfg::expand_home(font);
+            let paired_e = rsn::audiocfg::expand_home(&p);
+            if font_e == paired_e { return true; }
+            let base = |s: &str| s.rsplit('/').next().unwrap_or(s).to_lowercase();
+            base(&font_e) == base(&paired_e) && base(&font_e).contains("decentsampler")
+        }
+    }
+}
+
 fn resolve_stem_font_impl(
     part: &str,
     opts: &StemRenderOpts,
@@ -375,14 +395,13 @@ fn resolve_stem_font_impl(
         Some(v) => Some(valid_impl(&v, &format!("audio config for part {:?}", part))?),
         None => None,
     };
+    // Preset resolution is independent of where the font came from:
+    // an explicit --soundfont must not suppress the preset (that
+    // renders the plugin's empty default patch silently).
     let preset = header_val(fields, &format!("audio.{}.preset", part))
-        .or_else(|| if font_src == "defaults" {
-            cfg.and_then(|c| c.defaults_preset())
-        } else if font_src == "header-instrument" {
-            header_instrument.as_ref().and_then(|n| cfg.and_then(|c| c.instrument_preset(n)))
-        } else if font_src == "cfg-instrument" {
-            cfg_instrument.as_ref().and_then(|n| cfg.and_then(|c| c.instrument_preset(n)))
-        } else { None });
+        .or_else(|| header_instrument.as_ref().and_then(|n| cfg.and_then(|c| if preset_paired_ok(&font, c.instrument(n).1) { c.instrument_preset(n) } else { None })))
+        .or_else(|| cfg_instrument.as_ref().and_then(|n| cfg.and_then(|c| if preset_paired_ok(&font, c.instrument(n).1) { c.instrument_preset(n) } else { None })))
+        .or_else(|| cfg.and_then(|c| if preset_paired_ok(&font, c.defaults_soundfont()) { c.defaults_preset() } else { None }));
     Ok((font, impl_resolved, preset))
 }
 fn resolve_stem_gain(
@@ -625,10 +644,10 @@ fn run_audio(args: &[String]) -> i32 {
         },
         None => None,
     };
+    // As in stem resolution: an explicit --soundfont supplies the
+    // plugin, the config preset still applies (else silent render).
     let preset_single = header_val(&fields, "audio.preset")
-        .or_else(|| if soundfont.is_none() && header_val(&fields, "audio.soundfont").is_none() {
-            config.as_ref().and_then(|c| c.defaults_preset())
-        } else { None });
+        .or_else(|| config.as_ref().and_then(|c| if preset_paired_ok(&sf, c.defaults_soundfont()) { c.defaults_preset() } else { None }));
     let rend = match resolve_renderer(base_impl.as_deref(), &sf, preset_single.as_deref()) {
         Ok(r) => r,
         Err((code, msg)) => { eprintln!("{}", msg); return code; }
