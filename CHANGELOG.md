@@ -5,6 +5,36 @@ Release binaries are published by CI on GitHub Releases when a version
 tag is pushed; the notes there are generated from the commit history
 since the previous tag.
 
+## [1.0.1] - 2026-12-19
+
+### Fixed
+
+- `rsn ly` / `rsn pdf`: single-voice staff music is now emitted
+  braced. Unbraced music made LilyPond re-parse each bar as a new
+  implicit staff (PDF exploded vertically; every vocal bar in a
+  chord staff became simultaneous at time zero).
+- Chord symbols in sheet music: chords are now emitted as explicit
+  pitch sets and named by a custom namer fed by a per-song
+  interval-to-suffix table. LilyPond 2.26 chordmode templates
+  construct wrong pitch sets (e.g. `d:m` yields root+9th only) and
+  its default namer misnamed every qualified chord (Dm rendered
+  "Dsus2", Bbmaj7 rendered with spurious "sus2 add3").
+- `rsn audio`: a config preset is no longer suppressed when
+  `--soundfont` is given explicitly. The documented invocation
+  (`--soundfont DecentSampler.vst3 --impl vst`) previously rendered
+  the plugin's empty default patch (silent WAV, exit 0). Presets
+  now resolve independently of font source, gated by pairing with
+  the profile/defaults soundfont so a preset is never forced onto
+  a different plugin.
+
+### Documentation / repo
+
+- Canonical spec is the `docs/spec/` tabs; the combined single-file
+  spec and the duplicate root cheat sheet were removed.
+- Legacy Python bundle moved out of the repo (preserved at
+  `~/Backups/rsn-python-legacy.bundle`); `PARITY.md` slimmed to a
+  retirement stub.
+
 ## [1.0.0] - 2026-12-19
 
 ### Breaking changes
