@@ -5,6 +5,17 @@ Release binaries are published by CI on GitHub Releases when a version
 tag is pushed; the notes there are generated from the commit history
 since the previous tag.
 
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- `midi.gchord` strumming pattern for `--realize-chords`: one
+  character per eighth note (`b` bass+chord, `c` chord, `f` bass only,
+  `z` rest), set in the RSN header frontmatter
+  (`midi.gchord: bzzczz`) or as a directive (`midi.gchord bzzczz`),
+  changeable mid-song at barlines. Invalid patterns are RSN-E303.
+  Without it, realization is unchanged (one strum per chord segment).
+
 ## [0.1.0] - 2026-12-19
 
 First tagged release of the Rust `rsn` binary.

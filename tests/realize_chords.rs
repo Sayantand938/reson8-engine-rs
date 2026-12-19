@@ -155,3 +155,74 @@ fn realize_chords_audio_stem_fluidsynth() {
     assert!(o.status.success(), "audio stems (off) failed: {}", String::from_utf8_lossy(&o.stderr));
     assert!(!stems_off.join("vocal-chords.wav").exists());
 }
+const GCHORD_FRONTMATTER: &str = "rsn 1.0\n---\nmidi.gchord: bzzczz\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | C | G |]\nvocal: | c4 c4 c4 | c4 c4 c4 |]\n";
+// bzzczz per 6/8 bar: b = triad (3 notes), c at eighth 4 = chord without
+// bass pitch (2 notes) => 5 per bar, 10 over C+G bars.
+const GCHORD_DIRECTIVE: &str = "rsn 1.0\nkey C time 6/8 tempo 93\nmidi.gchord bzzczz\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | C | G |]\nvocal: | c4 c4 c4 | c4 c4 c4 |]\n";
+
+fn gchord_stem_notes(dir_name: &str, text: &str) -> usize {
+    let dir = tmpdir(dir_name);
+    let src = dir.join("g.rsn");
+    std::fs::write(&src, text).unwrap();
+    let mut conv = Converter::from_path(src.to_str().unwrap()).unwrap();
+    conv.set_realize_chords(true);
+    let stems = conv.convert_stems(false).unwrap();
+    let chords = stems.iter().find(|(info, _)| info.part_id == "vocal-chords")
+        .unwrap_or_else(|| panic!("no vocal-chords stem"));
+    chords.0.notes
+}
+
+#[test]
+fn gchord_frontmatter_pattern() {
+    assert_eq!(gchord_stem_notes("gfront", GCHORD_FRONTMATTER), 10);
+    let dir = tmpdir("gfrontcli");
+    let src = dir.join("g.rsn");
+    std::fs::write(&src, GCHORD_FRONTMATTER).unwrap();
+    assert_eq!(check_notes(&src, true), 16);
+}
+
+#[test]
+fn gchord_directive_pattern() {
+    assert_eq!(gchord_stem_notes("gdirective", GCHORD_DIRECTIVE), 10);
+}
+
+#[test]
+fn gchord_bass_only_and_cycling() {
+    let f_song = "rsn 1.0\n---\nmidi.gchord: fzzzzz\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | C |]\nvocal: | c4 c4 c4 |]\n";
+    assert_eq!(gchord_stem_notes("gbass", f_song), 1);
+    let cycle_song = "rsn 1.0\n---\nmidi.gchord: bz\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | C |]\nvocal: | c4 c4 c4 |]\n";
+    assert_eq!(gchord_stem_notes("gcycle", cycle_song), 9);
+}
+
+#[test]
+fn gchord_invalid_pattern_is_e303() {
+    let dir = tmpdir("gbad");
+    let src = dir.join("bad.rsn");
+    std::fs::write(&src, "rsn 1.0\n---\nmidi.gchord: bxq\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | C |]\nvocal: | c4 c4 c4 |]\n").unwrap();
+    let result = Converter::from_path(src.to_str().unwrap());
+    let err = match result { Ok(_) => panic!("invalid midi.gchord must fail"), Err(e) => e };
+    let text = err.format();
+    assert!(text.contains("RSN-E303") && text.contains("midi.gchord"), "error: {}", text);
+}
+#[test]
+fn gchord_degenerate_and_single_pitch_chords_do_not_panic() {
+    // Cno1no3no5 realizes to an empty pitch list; Cno3no5 to a single
+    // pitch. Neither may panic, and neither sounds under f/c strokes
+    // that exclude the (only) bass pitch.
+    let dir = tmpdir("gdegen");
+    let src = dir.join("d.rsn");
+    std::fs::write(&src, "rsn 1.0\n---\nmidi.gchord: fczzzz\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | Cno1no3no5 Cno3no5 |]\nvocal: | c4 c4 c4 |]\n").unwrap();
+    let mut conv = Converter::from_path(src.to_str().unwrap()).unwrap();
+    conv.set_realize_chords(true);
+    let stems = conv.convert_stems(false).unwrap();
+    let chords_notes: usize = stems.iter()
+        .filter(|(info, _)| info.part_id == "vocal-chords")
+        .map(|(info, _)| info.notes)
+        .sum();
+    assert_eq!(chords_notes, 0);
+}
+
+#[test]
+fn gchord_none_restores_default_realization() {
+    assert_eq!(gchord_stem_notes("gnone", "rsn 1.0\n---\nmidi.gchord: none\n---\nkey C time 6/8 tempo 93\npart vocal \"Vocal\"\nstaff vocal clef=treble\nvocal.ch: | C |]\nvocal: | c4 c4 c4 |]\n"), 3);
+}

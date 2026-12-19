@@ -58,7 +58,7 @@ pub fn gm_lookup(name:&str)->Option<i128>{ let n=norm_name(name);
  match n.as_str(){"piano"=>return Some(0),"guitar"|"nylonguitar"=>return Some(24),"steelguitar"=>return Some(25),"electricguitar"=>return Some(27),"bass"|"electricbass"=>return Some(33),"strings"=>return Some(48),"organ"=>return Some(19),"harp"=>return Some(46),"sax"=>return Some(65),"choir"|"voice"=>return Some(52),"drums"|"drumkit"=>return Some(0),_=>{}}
  for (i,p) in GM_PROGRAMS.split('|').enumerate(){ if norm_name(p)==n { return Some(i as i128);} } None }
 
-pub const KEYWORDS:&[&str]=&["title","subtitle","composer","lyricist","arranger","copyright","source","notes","license","key","time","tempo","pickup","beams","transpose","feel","mark","section","kit"];
+pub const KEYWORDS:&[&str]=&["title","subtitle","composer","lyricist","arranger","copyright","source","notes","license","key","time","tempo","pickup","beams","transpose","feel","mark","section","kit","midi.gchord"];
 pub const META_KEYWORDS:&[&str]=&["title","subtitle","composer","lyricist","arranger","copyright","source","notes","license"];
 pub const FRONTMATTER_MUSIC:&[&str]=&["key","time","tempo","part","parts","staff","staves","clef","pickup","beams","transpose","feel","kit"];
 pub const PART_OPTIONS:&[&str]=&["short","instrument","transpose","group"];

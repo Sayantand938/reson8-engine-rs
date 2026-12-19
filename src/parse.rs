@@ -123,6 +123,14 @@ pub fn parse_time(v:&str,src:&Src)->Res<TimeSig>{
  if !(num>0&&num<=10000&&den>0&&den<=10000){ return Err(err()); }
  Ok(TimeSig::Sig(num,den))
 }
+pub fn parse_gchord(v:&str,src:&Src)->Res<Option<String>>{
+ let p=yaml_string(v);
+ if p=="none"{ return Ok(None); }
+ if p.is_empty()||!p.chars().all(|c| matches!(c,'b'|'c'|'f'|'z')){
+   return Err(RSNError::new("E303",&format!("midi.gchord: invalid pattern {:?} (use b/c/f/z, one character per eighth note, or none)",v),&src.file,src.line,src.col));
+ }
+ Ok(Some(p))
+}
 pub fn parse_tempo(vals:&[String],src:&Src)->Res<f64>{
  let v=vals.get(0).cloned().unwrap_or_default();
  // (?:([whqes])(\.*)=)?(\d+(?:\.\d+)?)

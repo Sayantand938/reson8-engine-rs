@@ -101,6 +101,7 @@ pub struct Converter{
  g_tempo:f64,
  g_transpose:i128,
  feel:Feel,
+ pub gchord:Option<String>,
  slurs:Vec<(Src,bool)>,
  tabs:HashMap<usize,Vec<(F,(String,i128),String,Src)>>,
  grace_at:Option<F>,
@@ -144,11 +145,14 @@ impl Converter{
      if !rest.starts_with(':'){ continue; }
      let val=rest[1..].trim_start();
      if FRONTMATTER_MUSIC.contains(&key.as_str()){ return Err(RSNError::new("E406",&format!("{:?} is a musical setting and cannot be in the frontmatter; write it as a directive below the closing ---",key),&src.file,src.line,src.col)); }
-     if !val.trim().is_empty(){ fields.insert(key,val.to_string()); }
+     if !val.trim().is_empty(){
+       if key=="midi.gchord"{ parse_gchord(val,src)?; }
+       fields.insert(key,val.to_string());
+     }
    }
    let title_val=fields.get("title").map(|v|yaml_string(v)).unwrap_or_default();
    let title=if title_val.is_empty(){None}else{Some(title_val)};
-   Ok(Converter{ path:path.to_string(), warnings:vec![], warned:HashSet::new(), lines, fields, title, parts:vec![], staves:vec![], motifs:HashMap::new(), expanded:HashMap::new(), motif_text:0, kit:gm_drums(), realize_chords:false, chords_map:vec![], bars:vec![], pending:vec![], pickup:None, implicit:false, sys_entries:vec![], vmax:HashMap::new(), sstate:HashMap::new(), vstates:vec![], vstate_ids:vec![], records:vec![], g_key:vec![0;7], g_time:TimeSig::Sig(4,4), g_tempo:120.0, g_transpose:0, feel:None, slurs:vec![], tabs:HashMap::new(), grace_at:None, cur_src:Src::at(path,1), bar:0, arena:vec![], unsettled:vec![], trem2_ctx:None, slots:HashMap::new(), stats_notes:0, stats_tracks:0, stats_bars_played:0, stats_bars_written:0, stats_seconds:0.0, stats_end_tick:0 })
+   Ok(Converter{ path:path.to_string(), warnings:vec![], warned:HashSet::new(), lines, fields, title, parts:vec![], staves:vec![], motifs:HashMap::new(), expanded:HashMap::new(), motif_text:0, kit:gm_drums(), realize_chords:false, chords_map:vec![], bars:vec![], pending:vec![], pickup:None, implicit:false, sys_entries:vec![], vmax:HashMap::new(), sstate:HashMap::new(), vstates:vec![], vstate_ids:vec![], records:vec![], g_key:vec![0;7], g_time:TimeSig::Sig(4,4), g_tempo:120.0, g_transpose:0, feel:None, gchord:None, slurs:vec![], tabs:HashMap::new(), grace_at:None, cur_src:Src::at(path,1), bar:0, arena:vec![], unsettled:vec![], trem2_ctx:None, slots:HashMap::new(), stats_notes:0, stats_tracks:0, stats_bars_played:0, stats_bars_written:0, stats_seconds:0.0, stats_end_tick:0 })
  }
  pub fn warn(&mut self,code:&str,msg:&str,src:Src){
    let key=format!("{}|{}|{}:{}:{}",code,msg,src.file,src.line,src.col);
@@ -606,6 +610,7 @@ pub fn prepare_structure(&mut self)->Res<()>{
      "tempo"=>{ self.g_tempo=parse_tempo(vals,src)?; }
      "transpose"=>{ self.g_transpose=int_value(&vals[0],"transpose",src)?; }
      "feel"=>{ self.feel=parse_feel(vals,src)?; }
+     "midi.gchord"=>{ self.gchord=parse_gchord(&vals[0],src)?; }
      _=>{}
    }
    Ok(())
@@ -622,7 +627,7 @@ pub fn prepare_structure(&mut self)->Res<()>{
 pub fn render(&mut self)->Res<()>{
    self.sstate=self.staves.iter().map(|s|(s.id.clone(),SState::default())).collect();
    self.vstates=vec![]; self.vstate_ids=vec![];
-   self.records=vec![]; self.g_key=vec![0;7]; self.g_time=TimeSig::Sig(4,4); self.g_tempo=120.0; self.g_transpose=0; self.feel=None;
+   self.records=vec![]; self.g_key=vec![0;7]; self.g_time=TimeSig::Sig(4,4); self.g_tempo=120.0; self.g_transpose=0; self.feel=None; self.gchord=self.fields.get("midi.gchord").map(|v|yaml_string(v)).filter(|v|!v.is_empty()&&v!="none");
    self.slurs=vec![]; self.tabs=HashMap::new(); self.grace_at=None; self.arena=vec![];
    let mut carry:HashMap<i128,Option<CarryState>>=HashMap::new();
    for b in &self.bars{ if b.before!=b.index as i128-1{ carry.insert(b.before,None); } }
@@ -763,6 +768,10 @@ pub fn render(&mut self)->Res<()>{
      if segments.is_empty(){ continue; }
      let vid=format!("{}#v1",chords_sid);
      let ms=ms_to_share(30,rec.tempo);
+     if let Some(pattern)=self.gchord.clone(){
+       self.realize_chords_pattern(rec,chords_sid,&vid,&segments,&pattern,&sym_src,bar_len,ms);
+       continue;
+     }
      for seg in &segments{
        let Some(tok)=&seg.token else { continue; };
        if seg.dur<=F::zero(){ continue; }
@@ -783,7 +792,54 @@ pub fn render(&mut self)->Res<()>{
      }
    }
  }
-pub fn carried(&self)->CarryState{
+ pub fn realize_chords_pattern(&mut self,rec:&mut BarRecord,chords_sid:&str,vid:&str,segments:&[crate::chords::ChordSeg],pattern:&str,sym_src:&Src,bar_len:F,ms:F){
+   // midi.gchord: one char per eighth note, restarting at each barline
+   // and cycling if the bar is longer than the pattern. b = bass+chord,
+   // c = chord (no bass pitch), f = bass only, z = rest. The sounding
+   // chord at each step is the segment covering that eighth. Each
+   // stroke rings until the next stroke or its segment end.
+   let pat:Vec<char>=pattern.chars().collect();
+   if pat.is_empty(){ return; }
+   let eighth=F::new(1,8);
+   let n_steps=bar_len.floor_div(eighth);
+   if n_steps<=0{ return; }
+   let mut strokes:Vec<(F,Vec<i128>,F)>=vec![];
+   for i in 0..n_steps{
+     let ch=pat[(i as usize)%pat.len()];
+     if ch=='z'{ continue; }
+     let pos=eighth*F::int(i);
+     let Some(seg)=segments.iter().find(|s|pos>=s.start&&pos<s.start+s.dur) else { continue; };
+     let Some(tok)=&seg.token else { continue; };
+     let Some(pitches)=crate::chords::realize_symbol(tok) else { continue; };
+     if pitches.is_empty(){ continue; }
+     let chosen:Vec<i128>=match ch{
+       'b'=>pitches.clone(),
+       'c'=>pitches[1..].to_vec(),
+       'f'=>pitches[..1].to_vec(),
+       _=>continue,
+     };
+     if chosen.is_empty(){ continue; }
+     strokes.push((pos,chosen,seg.start+seg.dur));
+   }
+   for (idx,(pos,pitches,seg_end)) in strokes.iter().enumerate(){
+     let next_start=strokes.get(idx+1).map(|s|s.0).unwrap_or(bar_len);
+     let stroke_end=if next_start<*seg_end{next_start}else{*seg_end};
+     let stroke_dur=stroke_end-*pos;
+     if stroke_dur<=F::zero(){ continue; }
+     let n=pitches.len();
+     let mut step=F::zero();
+     if n>1{ let cap=(stroke_dur/F::new(2,1))/F::int((n-1) as i128); step=if ms<cap{ms}else{cap}; }
+     for (hp,pitch) in pitches.iter().enumerate(){
+       let off=*pos+F::int(hp as i128)*step;
+       let dur=stroke_dur-F::int(hp as i128)*step;
+       if dur<=F::zero(){ continue; }
+       let mut nev=NoteEv::base(off,dur,*pitch,gate_normal(),-4*(hp as i128),1.0,false,vid,chords_sid);
+       nev.skip_slot=true; nev.src=Some(sym_src.clone());
+       let nidx=self.arena.len(); self.arena.push(nev);
+       if let Some(out)=rec.outs.iter_mut().find(|(s,_)|s.as_str()==chords_sid).map(|(_,o)|o){ out.notes.push(nidx); }
+     }
+   }
+ }pub fn carried(&self)->CarryState{
    let mut voices=HashMap::new();
    for (i,vid) in self.vstate_ids.iter().enumerate(){ let vs=&self.vstates[i]; voices.insert(vid.clone(),(vs.last_notes.clone(),vs.slurs.clone(),vs.phrases.clone())); }
    let mut staves=HashMap::new();

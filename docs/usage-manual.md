@@ -74,10 +74,23 @@ $RSN midi song.rsn --realize-chords     # plus a strummed Chords part per ch: pa
   `--check` instead prints `<input>: valid; …` and exits 0 without writing.
 - `--realize-chords` is off by default (output is then unchanged). When on,
   each part that has `ch:` lines gains a `<part>-chords` part playing one
-  strummed chord per `ch:` segment — this is a CLI option, not RSN notation
-  (spec tab 14). Unknown chord symbols keep their `W203` warning and emit
-  no notes. `rsn audio` accepts the same flag; `rsn pipeline` does not
-  pass it (see `pipeline` below).
+  strummed chord per `ch:` segment — this is a CLI option (spec tab 14);
+  `midi.gchord` (next bullet) is the one RSN setting it reads. Unknown
+  chord symbols keep their `W203` warning and emit no notes. `rsn audio`
+  accepts the same flag; `rsn pipeline` does not pass it (see `pipeline`
+  below).
+- `midi.gchord` sets a strumming pattern used only with `--realize-chords`:
+  frontmatter `midi.gchord: bzzczz`, or a `midi.gchord bzzczz` directive
+  below the `---` (changeable mid-song at barlines; a later directive
+  overrides the frontmatter). One character per eighth note — `b` bass +
+  chord, `c` chord without the bass pitch, `f` bass only, `z` rest —
+  restarting at each barline (cut off in shorter bars, cycling in longer
+  ones), over the chord segment covering each eighth. Strokes stagger
+  30 ms low to high (velocity dropping 4 points per string) and ring
+  until the next stroke or the end of their chord segment. Empty or other
+  characters are error `RSN-E303`; `midi.gchord none` (directive or
+  frontmatter) clears the pattern. Without `midi.gchord`, `--realize-chords`
+  is unchanged (one strum per chord segment); in 6/8, `bzzczz` works well.
 - Lyrics, chord symbols (without `--realize-chords`), figured bass,
   ornaments and grace notes are parsed and checked but not played as
   themselves. See `docs/rsn2midi.md` and spec tab 14 for what is played.
@@ -159,7 +172,8 @@ $RSN audio song.rsn --stems-dir stems --realize-chords --mix-out final.wav
   PATH, `.sf2` → `fluidsynth` on PATH. A missing renderer binary exits 1;
   a soundfont whose renderer cannot be inferred exits 2 (pass `--impl`).
   The default output without `-o` is `<input-stem>.wav`.
-- `--realize-chords` behaves as for `midi`.
+- `--realize-chords` behaves as for `midi`, including any `midi.gchord`
+  pattern.
 - Stems: with `--stems-dir DIR` the command renders one WAV per part
   instead of a mix (`--by-staff`: one per staff), and prints a manifest on
   stdout, one tab-separated line per stem:
