@@ -1,0 +1,6 @@
+rsn 1.0
+title "Ode to Joy"
+composer "Ludwig van Beethoven"
+key C  time 4/4  tempo 112
+
+|: \mf e4 e4 f4 g4 | g4 f4 e4 d4 | c4 c4 d4 e4 |1 e4:4. d4:8 d4@2 :|2 d4:4. c4:8 c4@2 |]

@@ -1,0 +1,16 @@
+rsn 1.0
+---
+title: "Overlays, Macros and Microtones"
+x-abc: {X: "1"}
+---
+// Converted from ABC by abc2rsn
+key G  time 4/4
+
+part voice1 "Overlays, Macros and Microtones"
+staff voice1 clef=treble
+
+voice1:    | c5 d5 e5 f5 | g4\fermata a4> [c5 b4 a4] b4 | c4<+75> c4<+75> cn4 d4<+50> | e4<-25> e4<-25> f4 g4 |]
+voice1.v2: | c4 g3       | s                            | s                           | s                     |]
+
+voice1:    | c4~ c4 d4 e4 | e4~ | e4 |]
+voice1.ly: | la +la la la | so- |    |

@@ -1,0 +1,9 @@
+rsn 1.0
+---
+title: "Irregular Bars"
+x-abc: {X: "12"}
+---
+// Converted from ABC by abc2rsn
+key C  time 4/4
+
+| R | R | r s c4@2 | \time 3/4 [c4 d4 e4 f4 g4] r@2 | \time 9/8 c5 c5 c5 c5@4 r@2 | \time 4/4 \key Bb b4 f4 d4 b3 | R | c4 |]

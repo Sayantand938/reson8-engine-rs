@@ -1,0 +1,11 @@
+rsn 1.0
+---
+title: "Second Short Tune"
+subtitle: "Alternative Title"
+source: "Ireland"
+x-abc: {X: "8"}
+---
+// Converted from ABC by abc2rsn
+key E dorian  time C|
+
+| b4@2 e5 b4 d5 b4 a4 f4 | e4 e4 e4@2 |]

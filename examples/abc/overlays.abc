@@ -1,0 +1,12 @@
+X:1
+T:Overlays, Macros and Microtones
+M:4/4
+L:1/4
+U:W=!fermata!
+U:t=!accent!
+m: ~n2 = (3o/n/m/ n
+m: !roll2! = {AG}
+K:G
+c d e f & C2 G,2|WG tA ~B2|^3/4C C =C ^/D|_1/4E E F G|]
+C- C D E|E4-|E4|]
+w:la la la la so- *

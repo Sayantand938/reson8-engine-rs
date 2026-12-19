@@ -1,0 +1,11 @@
+rsn 1.0
+---
+title: "Rests and Tuplets"
+x-abc: {X: "5"}
+---
+// Converted from ABC by abc2rsn
+key C  time 4/4
+
+| r c4 | [c4 d4 e4] [f4 g4 a4] b4 c5 | [c4 d4 e4 f4 g4] r b4@2 | \time 4/3 [c4 d4]@4 e4@3 g4@6 f4@3 |
+
+| \time 4/4 c4~ c4 f#4~ f4 | f4 fn4 g4@2 | c5 c5 c5 c5@2 r@2 r | c4 |]

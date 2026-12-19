@@ -43,11 +43,15 @@ fn check_repair(body: &str, expected: &str, messages: &[&str]) -> Vec<(f64,f64,i
 }
 fn corpus_dir() -> Option<std::path::PathBuf> {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let local = manifest.join("examples").join("abc");
+    if local.is_dir() { return Some(local); }
     let p = manifest.parent().unwrap().join("rsn").join("examples").join("abc");
     if p.is_dir() { Some(p) } else { None }
 }
 fn fixture_dir() -> Option<std::path::PathBuf> {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let local = manifest.join("tests").join("fixtures").join("abc");
+    if local.is_dir() { return Some(local); }
     let p = manifest.parent().unwrap().join("rsn").join("tests").join("fixtures").join("abc");
     if p.is_dir() { Some(p) } else { None }
 }

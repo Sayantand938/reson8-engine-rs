@@ -1,0 +1,14 @@
+rsn 1.0
+---
+title: Little Waltz
+composer: RSN Examples
+tags: [waltz, piano]
+---
+key C  time 3/4  tempo 108
+
+part pno "Piano" instrument=piano group=brace
+staff pno.rh clef=treble
+staff pno.lh clef=bass
+
+pno.rh: |: \p (e5 g5 c6       | b5@2 a5)               | \< (g5 [f5 e5] d5       | c5@3) \!     :|
+pno.lh: |: \ped c3 [e3,g3]!2  | \pedchange g3 [d3,f3]!2 | \pedchange c3 [e3,g3]!2 | c3@3 \pedup :|

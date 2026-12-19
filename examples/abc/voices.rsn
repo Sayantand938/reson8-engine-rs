@@ -1,0 +1,22 @@
+rsn 1.0
+---
+title: "Two Voices"
+composer: "Anon"
+x-abc: {X: "6"}
+---
+// Converted from ABC by abc2rsn
+key G  time 3/4  tempo 90
+
+part soprano "Soprano" instrument=53
+staff soprano clef=treble
+part bass "Bass" instrument=33
+staff bass clef=bass
+
+soprano:    | g4 a4 b4   | c5@2 b4 | a4 g4 f4     | g4    |
+soprano.ly: | Sing-ing a | song of | the morn-ing | light |
+bass:       | g2 d3 g3   | c3@2 g2 | d3 d3 d3     | g2    |
+
+soprano.ch: |                |         | C            | _      |
+soprano:    | d5 e5 f5       | g5@2 d5 | e5 d5 c5     | b4@2 r |]
+soprano.ly: | Hear the bells | * _     | ring all day | long   |
+bass:       | b3 c4 d4       | e3@2 d3 | c3 d3 d3     | g2@2 r |]

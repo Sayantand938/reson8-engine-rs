@@ -4,7 +4,7 @@ use std::process::Command;
 fn oracle_dir() -> Option<PathBuf> {
     if let Ok(d) = std::env::var("RSN_EXAMPLES_DIR") { let p = PathBuf::from(d); if p.is_dir() { return Some(p); } }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for cand in [manifest.parent()?.join("rsn").join("examples")] { if cand.is_dir() { return Some(cand); } }
+    for cand in [manifest.join("examples"), manifest.parent()?.join("rsn").join("examples")] { if cand.is_dir() { return Some(cand); } }
     None
 }
 fn oracle_root() -> Option<PathBuf> { oracle_dir().map(|d| d.parent().unwrap().to_path_buf()) }

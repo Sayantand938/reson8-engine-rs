@@ -1,0 +1,9 @@
+rsn 1.0
+---
+title: "Free Meter Chant"
+x-abc: {X: "9"}
+---
+// Converted from ABC by abc2rsn
+key Dm  time none
+
+| \len 4/4 d4@2 f4 g4 a4@2 g4 f4 | \len 7/8 e4 d4 c4 d4@4 |]

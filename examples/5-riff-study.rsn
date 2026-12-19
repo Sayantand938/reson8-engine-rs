@@ -1,0 +1,10 @@
+rsn 1.0
+title "Riff Study"
+key Em  time 4/4  tempo 90
+
+part gtr "Guitar" instrument=acoustic-guitar-steel
+staff gtr.std clef=treble8vb
+staff gtr.tab clef=tab tuning=guitar of=gtr.std
+
+gtr.std: | e3 [g3 a3] b3 [a3 g3] | e3@2 [d3 e3] g3  |]
+gtr.tab: | s@4                   | s@2 [4.0h 4.2] s |]

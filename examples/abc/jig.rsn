@@ -1,0 +1,12 @@
+rsn 1.0
+---
+title: "Pickup Jig"
+x-abc: {X: "2", R: "jig"}
+---
+// Converted from ABC by abc2rsn
+key D  time 6/8  tempo q.=100
+pickup 1/8
+
+| a4 |: d5@2 f5 a5@2 f5 | g5@3 f5 e5@2 f5@4 d5@2 | e5 c#5 e5 g5@2 e5 | f5 d5 b4 a4@2 a4 |
+
+| d5@2 f5 a5@2 f5 | b5 a5 g5 f5@2 d5 | e5@2 c5 d5@3~ | d5:4. d5:4 :|

@@ -1,0 +1,9 @@
+rsn 1.0
+---
+title: "First Short Tune"
+x-abc: {X: "7"}
+---
+// Converted from ABC by abc2rsn
+key E  time 2/4
+
+| e4 f4 g4 a4 | b4 e5 | c6 b5 | e5 |]

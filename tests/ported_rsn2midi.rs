@@ -660,8 +660,8 @@ fn test_errors_give_a_message_and_a_status() {
 #[test]
 fn test_all_examples_convert_cleanly() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let cand = manifest.parent().unwrap().join("rsn").join("examples");
-    let dir = if cand.is_dir() { cand } else { manifest.join("examples") };
+    let cand = manifest.join("examples");
+    let dir = if cand.is_dir() { cand } else { manifest.parent().unwrap().join("rsn").join("examples") };
     if !dir.is_dir() { return; }
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x=="rsn").unwrap_or(false)).collect();
     files.sort();
@@ -676,8 +676,10 @@ fn test_all_examples_convert_cleanly() {
 // ---- CheatSheet (Python test_rsn2midi.CheatSheet) ----
 fn cheat_sheet_text() -> Option<String> {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let p = manifest.parent().unwrap().join("rsn").join("docs").join("RSN-cheatsheet-for-AI.md");
-    std::fs::read_to_string(p).ok()
+    for p in [manifest.join("docs").join("RSN-cheatsheet-for-AI.md"), manifest.join("RSN-cheatsheet-for-AI.md"), manifest.parent().unwrap().join("rsn").join("docs").join("RSN-cheatsheet-for-AI.md")] {
+        if let Ok(t) = std::fs::read_to_string(&p) { return Some(t); }
+    }
+    None
 }
 #[test]
 fn test_complete_files_compile() {

@@ -7,7 +7,7 @@ fn examples_dir() -> Option<PathBuf> {
         if p.is_dir() { return Some(p); }
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    manifest.parent()?.join("rsn").join("examples").is_dir().then(|| manifest.parent().unwrap().join("rsn").join("examples"))
+    if manifest.join("examples").is_dir() { Some(manifest.join("examples")) } else { manifest.parent()?.join("rsn").join("examples").is_dir().then(|| manifest.parent().unwrap().join("rsn").join("examples")) }
 }
 fn oracle_root() -> Option<PathBuf> { examples_dir().map(|d| d.parent().unwrap().to_path_buf()) }
 fn python_exe() -> Option<PathBuf> {

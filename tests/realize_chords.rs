@@ -92,7 +92,7 @@ fn examples_dir() -> Option<PathBuf> {
         if p.is_dir() { return Some(p); }
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for cand in [manifest.parent()?.join("rsn").join("examples"), manifest.join("examples")] {
+    for cand in [manifest.join("examples"), manifest.parent()?.join("rsn").join("examples")] {
         if cand.is_dir() { return Some(cand); }
     }
     None

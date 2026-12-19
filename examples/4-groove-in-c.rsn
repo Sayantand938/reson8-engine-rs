@@ -1,0 +1,13 @@
+rsn 1.0
+title "Groove in C"
+time 4/4  tempo 96  feel swing8
+
+part bass "Bass" instrument=electric-bass-finger
+staff bass clef=bass
+part dr "Drums"
+staff dr clef=perc kit=gm
+
+mark A
+bass.ch: | C@4                   | F@4                   | G _ F _                    | C@4                              |
+bass:    | c2 [r c2] g2 [e2 f2~] | f2@2 a2 c3            | g2@2 f2@2                  | c2@4                             |]
+dr:      | [hh*2!4, bd sn bd sn] | [hh*2!4, bd sn bd sn] | [hh*2!4, bd sn [bd bd] sn] | [cr hh*2 hh*2 hh*2, bd sn bd sn] |]

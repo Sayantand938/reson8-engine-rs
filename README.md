@@ -7,6 +7,71 @@ committed file, and `rsn abc` produces RSN text byte-for-byte equal to
 Python `abc2rsn.py` (all committed ABC examples, ABC fixtures and the
 13 reson8 originals). See `PARITY.md` for the measured per-file status.
 
+## What RSN is
+
+RSN is a plain-text music notation written bar by bar, like sheet music by hand. Every note carries its octave number (`c4` is middle C), so each note means exactly what it says. This package has the specification, a reference compiler that turns `.rsn` files into MIDI, a converter from ABC notation, tests and examples.
+
+```
+rsn 1.0
+title "Twinkle Twinkle Little Star"
+key C  time 4/4  tempo 100
+
+| c4 c4 g4 g4 | a4 a4 g4@2 | f4 f4 e4 e4 | d4 d4 c4@2 |]
+```
+
+Errors follow the spec's format, so editors and agents can read them:
+`song.rsn:4:2 error RSN-E101: bar overflows by 1/4 (absolute values total 5/4, bar is 1)`.
+
+The compiler plays pitch, rhythm, ties, chords, voices, parts, dynamics, articulations, slurs, pedal, tempo and key changes, repeats, voltas, D.C., D.S., coda, motifs, includes, tab and drums. It parses and checks lyrics, chord symbols, figured bass, ornaments and grace notes but does not play them (chord symbols are performed with `--realize-chords`). MusicXML output is not yet written.
+
+### Sheet music (LilyPond)
+
+`rsn ly` writes LilyPond sheet music from the written representation (repeats/voltas as written, ornaments and grace notes as notation marks, not MIDI-realised subdivisions); `rsn pdf` renders it with the `lilypond` binary (a clean error if LilyPond is absent). Tab and drum staves are deferred: they fall back to a pitched staff (or are omitted when they are an `of=` alternate notation) with a `tab/drums notation deferred` warning. Swing/feel and strum direction are performance-only and become text marks; velocity/timing colour is omitted. See `docs/rsn2ly.md` for the full construct list and decisions.
+
+## Reading the spec
+
+Start with `docs/spec/01-overview-and-index.md`. Its index says which sections a task needs, so a person or an AI agent can load only those. Section numbers match file names: "see 04" means `docs/spec/04-rhythm.md`. For writing simple files, `15-quick-reference.md` alone is enough. The whole specification in one file is `docs/RSN-1.0-spec.md`; compiler, converter and sheet-music guides are `docs/rsn2midi.md`, `docs/abc2rsn.md` and `docs/rsn2ly.md` respectively.
+
+| File | Covers |
+| --- | --- |
+| `01-overview-and-index.md` | Goals, conventions, index |
+| `02-file-structure.md` | Version line, frontmatter, directives |
+| `03-pitch.md` | Notes, accidentals, octaves, rests |
+| `04-rhythm.md` | Bars as cycles, durations, ties, tuplets |
+| `05-score-layout.md` | Chords, voices, parts, staves, systems |
+| `06-expression.md` | Dynamics, articulations, slurs, ornaments |
+| `07-structure.md` | Bar lines, repeats, D.C., D.S., coda |
+| `08-lyrics-and-chords.md` | Lyrics, chord symbols, figured bass |
+| `09-tab-and-percussion.md` | Guitar tab, drum kits |
+| `10-reuse-and-advanced.md` | Motifs, includes, cues, divisi |
+| `11-validation.md` | Error and warning codes |
+| `12-grammar.md` | Formal EBNF grammar |
+| `13-examples.md` | Five complete files |
+| `14-conversion.md` | MusicXML, MIDI, ABC mapping; conformance |
+| `15-quick-reference.md` | Every token on one page |
+| `16-changelog.md` | Changes from the first draft |
+| `17-ai-cheat-sheet.md` | The AI cheat sheet, as a spec section |
+
+## Using RSN with an AI model
+
+Give the model `docs/RSN-cheatsheet-for-AI.md` (also at the repo root as `RSN-cheatsheet-for-AI.md`) as context. It fits in one file, covers everything needed to write valid RSN, and ends with a self-check that runs `rsn midi --check`. Every example in it is tested.
+
+## Repository contents
+
+| Path | What it is |
+| --- | --- |
+| `examples/` | The five spec examples as `.rsn` files, with the `.mid` files they compile to |
+| `examples/abc/` | 11 ABC test files (13 tunes) with the `.rsn` and `.mid` files they convert to |
+| `tests/fixtures/abc/` | ABC converter fixtures |
+| `docs/RSN-cheatsheet-for-AI.md` | One-file cheat sheet for AI models: rules, every token, templates, condensed grammar, common mistakes, self-check |
+| `docs/RSN-1.0-spec.md` | The whole specification in one file |
+| `docs/spec/` | The same specification split into 17 self-contained sections |
+| `docs/rsn2midi.md` | Compiler guide: what is played, performance defaults, tests |
+| `docs/rsn2ly.md` | Sheet-music guide: emitted form, supported/deferred constructs, decisions |
+| `docs/abc2rsn.md` | ABC converter guide: mapping table, rhythm rules, limits, verification |
+| `archive/rsn-python-legacy.bundle` | Archived Python implementation history (see below) |
+
+The former Python quick start (`pip install .`, then `rsn2midi` / `abc2rsn` / `rsn2ly` / `rsn2pdf` on your path, or `python rsn2midi.py ...`) is retired with the Python repo; its sources, tests and `RSN-1.0.zip` are preserved in the git bundle under `archive/` and the Rust commands above replace them (`cargo build`, then `rsn midi|abc|ly|pdf|audio ...`).
 No external crates: the binary uses only the Rust standard library
 (hand-rolled argument parsing, a small exact-rational `Fraction` type,
 and hand-written parsers in place of Python `re`).
@@ -187,7 +252,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 ```
 cargo build
 cargo test            # unit/smoke tests + golden byte-compare harness
-cargo run -- midi ../rsn/examples/1-twinkle.rsn --check
+cargo run -- midi examples/1-twinkle.rsn --check
 ```
 
 `tests/abc_golden.rs` runs `rsn abc` on the 11 ABC examples (13 tunes,
@@ -195,11 +260,11 @@ byte-compared to the committed `.rsn`), the 7 ABC fixtures and the 13
 reson8 originals (byte-compared, stderr-compared and note-count-compared
 against the Python oracle generated at test time; skips gracefully when
 the oracle/venv is absent). `tests/golden.rs` runs the binary on every committed example
-(`../rsn/examples/*.rsn` and `../rsn/examples/abc/*.rsn` that has a
+(`examples/*.rsn` and `examples/abc/*.rsn` that has a
 committed `.mid`) and byte-compares against the committed `.mid`,
-printing per-file PASS/FAIL with the first-diff offset. If the oracle
-checkout is not next to this crate it skips gracefully; point
-`RSN_EXAMPLES_DIR` at the Python repo's `examples/` directory to force it.
+printing per-file PASS/FAIL with the first-diff offset. If the examples
+dir is not found it skips gracefully; point
+`RSN_EXAMPLES_DIR` at this repo's `examples/` directory to force it.
 `tests/audio_stems.rs` renders stems with the system fluidsynth + an `.sf2`
 (`RSN_TEST_SOUNDFONT` overrides the search; skips when neither is available),
 checks the WAVs are non-silent with a dependency-free RIFF parser, and asserts

@@ -225,7 +225,8 @@ fn test_rsn2pdf_renders_twinkle() {
     if !has_lilypond { return; }
     let bin = env!("CARGO_BIN_EXE_rsn");
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let src = manifest.parent().unwrap().join("rsn").join("examples").join("1-twinkle.rsn");
+    let local = manifest.join("examples").join("1-twinkle.rsn");
+    let src = if local.is_file() { local } else { manifest.parent().unwrap().join("rsn").join("examples").join("1-twinkle.rsn") };
     if !src.is_file() { return; }
     let dir = std::env::temp_dir().join(format!("rsn-pdf-twinkle-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
     std::fs::create_dir_all(&dir).unwrap();

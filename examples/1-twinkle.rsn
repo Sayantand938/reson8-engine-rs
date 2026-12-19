@@ -1,0 +1,8 @@
+rsn 1.0
+title "Twinkle Twinkle Little Star"
+composer "Traditional"
+key C  time 4/4  tempo 100
+
+ch: | C@4               | F _ C _      | F _ C _       | G _ C _      |
+    | c4 c4 g4 g4       | a4 a4 g4@2   | f4 f4 e4 e4   | d4 d4 c4@2   |]
+ly: | Twin-kle twin-kle | lit-tle star | How I won-der | what you are |
