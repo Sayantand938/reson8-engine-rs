@@ -836,14 +836,16 @@ impl TuneParser {
         let Some(at) = at else { return; };
         st.cmds.retain(|c| !marks.contains(c));
         let stream = &mut self.voices.get_mut(vid).unwrap().stream;
+        let mut target = at;
         if let StreamItem::Item(item) = &mut stream[at] {
             if item.kind == ItemKind::MRest && item.count > 1 {
                 item.count -= 1;
                 let mut ni = AItem::new(ItemKind::MRest); ni.count = 1; ni.line = item.line;
                 stream.insert(at + 1, StreamItem::Item(ni));
+                target = at + 1;
             }
-            if let StreamItem::Item(item2) = &mut stream[at] { item2.cmds.extend(marks.iter().cloned()); }
         }
+        if let StreamItem::Item(item2) = &mut stream[target] { item2.cmds.extend(marks.iter().cloned()); }
     }
     fn add_bar(&mut self, vid: &str, st: &mut PState, bar: ABar) {
         self.flush_bar_end_marks(vid, st);
