@@ -49,6 +49,11 @@ impl = "vst"
 soundfont = "~/.vst3/DecentSampler.vst3"
 preset = "~/.local/share/sfz-libraries/SalamanderGrandPianoV3_44.1khz16bit/salamander-state.bin"
 
+[instruments.steinway]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/Steinway-Grand-JonMeyer/steinway-state.bin"
+
 [parts]
 vocal = "mg-nylon"
 vocal-chords = "mg-nylon"
