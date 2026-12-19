@@ -5,7 +5,7 @@ compilation/checking, LilyPond/PDF sheet music, audio rendering (Decent
 Sampler via VST3 — the only renderer), SheetSage2 transcription, and the
 chained pipeline. The format
 it reads and writes is RSN 1.0 — see `docs/spec/01-overview-and-index.md`
-(index) or `docs/RSN-1.0-spec.md` (whole spec in one file). This manual
+(index). This manual
 covers only operating the binary; per-subcommand behaviour details are in
 the thin guides `docs/rsn2midi.md`, `docs/abc2rsn.md` and `docs/rsn2ly.md`.
 

@@ -32,7 +32,7 @@ The compiler plays pitch, rhythm, ties, chords, voices, parts, dynamics, articul
 
 ## Reading the spec
 
-Start with `docs/spec/01-overview-and-index.md`. Its index says which sections a task needs, so a person or an AI agent can load only those. Section numbers match file names: "see 04" means `docs/spec/04-rhythm.md`. For writing simple files, `15-quick-reference.md` alone is enough. The whole specification in one file is `docs/RSN-1.0-spec.md`; operator manual is `docs/usage-manual.md`; the thin per-subcommand guides are `docs/rsn2midi.md`, `docs/abc2rsn.md` and `docs/rsn2ly.md`.
+Start with `docs/spec/01-overview-and-index.md`. Its index says which sections a task needs, so a person or an AI agent can load only those. Section numbers match file names: "see 04" means `docs/spec/04-rhythm.md`. For writing simple files, `15-quick-reference.md` alone is enough. The operator manual is `docs/usage-manual.md`; the thin per-subcommand guides are `docs/rsn2midi.md`, `docs/abc2rsn.md` and `docs/rsn2ly.md`.
 
 | File | Covers |
 | --- | --- |
@@ -56,7 +56,7 @@ Start with `docs/spec/01-overview-and-index.md`. Its index says which sections a
 
 ## Using RSN with an AI model
 
-Give the model `docs/RSN-cheatsheet-for-AI.md` (also at the repo root as `RSN-cheatsheet-for-AI.md`) as context. It fits in one file, covers everything needed to write valid RSN, and ends with a self-check that runs `rsn midi --check`. Every example in it is tested.
+Give the model `docs/RSN-cheatsheet-for-AI.md` as context. It fits in one file, covers everything needed to write valid RSN, and ends with a self-check that runs `rsn midi --check`. Every example in it is tested.
 
 ## Repository contents
 
@@ -66,7 +66,6 @@ Give the model `docs/RSN-cheatsheet-for-AI.md` (also at the repo root as `RSN-ch
 | `examples/abc/` | 11 ABC test files (13 tunes) with the `.rsn` and `.mid` files they convert to |
 | `tests/fixtures/abc/` | ABC converter fixtures |
 | `docs/RSN-cheatsheet-for-AI.md` | One-file cheat sheet for AI models: rules, every token, templates, condensed grammar, common mistakes, self-check |
-| `docs/RSN-1.0-spec.md` | The whole specification in one file |
 | `docs/spec/` | The same specification split into 17 self-contained sections |
 | `docs/usage-manual.md` | Operator manual for the `rsn` binary: build, every subcommand and flag, exit codes, worked examples, troubleshooting |
 | `docs/rsn2midi.md` | Thin `rsn midi` guide: flags, what is played, `--realize-chords`, exit codes |
