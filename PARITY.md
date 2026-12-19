@@ -1,4 +1,4 @@
-# Parity report — rsn-rust vs Python oracle (`../rsn`)
+# Parity report — reson8-engine-rs vs Python oracle (`../rsn`)
 
 ## Retirement note (2026-12-19)
 

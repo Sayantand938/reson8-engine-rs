@@ -441,7 +441,7 @@ fn test_chord_suffix_family() {
 }
 #[test]
 fn test_boba_tunnel_converts_warning_free() {
-    let abc_path = "/home/sayantan/Projects/reson8/songs/anupam-roy-boba-tunnel/abc/anupam-roy-boba-tunnel.abc";
+    let abc_path = "/home/sayantan/Projects/reson8-studio/songs/anupam-roy-boba-tunnel/abc/anupam-roy-boba-tunnel.abc";
     if !std::path::Path::new(abc_path).exists() { return; }
     let bin = env!("CARGO_BIN_EXE_rsn");
     let dir = std::env::temp_dir().join(format!("rsn-boba-{}", std::process::id()));

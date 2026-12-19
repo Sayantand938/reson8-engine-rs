@@ -1,4 +1,6 @@
-# rsn-rust
+# Reson8 Engine (Rust)
+
+The binary remains named `rsn` (`target/release/rsn`); only the repository folder/project title changed.
 
 A Rust implementation of RSN 1.0. It began as a port of the Python RSN tools (`rsn2midi.py`, `abc2rsn.py`, `rsn2ly.py`, `rsn2pdf.py`); the Python implementation is now retired and archived as the git bundle `archive/rsn-python-legacy.bundle` (HEAD `fe95b69`), and this Rust repo is the home of RSN — spec documents now in `docs/`, examples in `examples/`, fixtures in `tests/fixtures/`.
 The port target is **byte-identical output**: for every committed
@@ -152,7 +154,7 @@ rsn pipeline song.wav --slug my-song --soundfont fonts/piano.sf2
 rsn pipeline song.wav --slug my-song --skip-pdf --skip-audio   # abc + rsn + midi only
 ```
 
-- Defaults: `--out-root ~/Projects/reson8/songs`, `--sheetsage2` from
+- Defaults: `--out-root ~/Projects/reson8-studio/songs`, `--sheetsage2` from
   `$RSN_SHEETSAGE2` else `~/Projects/sheetsage2-cpu`, `--python` from
   `$RSN_PYTHON` else `python3`. Missing SheetSage2 dir/runner, Python or
   audio file are reported as a numbered list on stderr, exit 1.

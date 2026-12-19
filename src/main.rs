@@ -643,7 +643,7 @@ fn expand_tilde(s: &str) -> std::path::PathBuf {
 }
 
 fn default_out_root() -> std::path::PathBuf {
-    home_dir().join("Projects").join("reson8").join("songs")
+    home_dir().join("Projects").join("reson8-studio").join("songs")
 }
 
 fn resolve_sheetsage2(arg: &Option<String>) -> std::path::PathBuf {

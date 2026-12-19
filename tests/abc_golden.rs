@@ -115,8 +115,8 @@ fn abc_reson8_originals_match_python_oracle() {
     let (Some(root), Some(py)) = (oracle_root(), python_exe()) else { eprintln!("SKIP: oracle root or python venv not found"); return; };
     let oracle_py = root.join("abc2rsn.py");
     if !oracle_py.is_file() { eprintln!("SKIP: abc2rsn.py not found"); return; }
-    let songs = root.parent().map(|p| p.join("reson8").join("songs")).unwrap_or_else(|| PathBuf::from("/home/sayantan/Projects/reson8/songs"));
-    let songs = if songs.is_dir() { songs } else { PathBuf::from("/home/sayantan/Projects/reson8/songs") };
+    let songs = root.parent().map(|p| p.join("reson8-studio").join("songs")).unwrap_or_else(|| PathBuf::from("/home/sayantan/Projects/reson8-studio/songs"));
+    let songs = if songs.is_dir() { songs } else { PathBuf::from("/home/sayantan/Projects/reson8-studio/songs") };
     if !songs.is_dir() { eprintln!("SKIP: reson8 songs dir not found at {:?}", songs); return; }
     let mut files: Vec<PathBuf> = vec![];
     if let Ok(rd) = std::fs::read_dir(&songs) {
