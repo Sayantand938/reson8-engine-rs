@@ -560,4 +560,253 @@ fn test_malformed_tempo_is_skipped_with_warning() {
         abc_midi_notes(&t.rsn);
     }
     assert!(abc_convert(&tune_h("C4|", "M:4/4\nL:1/4\nQ:1/8 1/8=120\nK:C")).rsn.contains("tempo 120"));
+}// ---- Corpus (Python test_abc2rsn.Corpus) ----
+#[test]
+fn test_every_corpus_tune_compiles() {
+    let Some(dir) = corpus_dir() else { return; };
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x=="abc").unwrap_or(false)).collect();
+    files.sort();
+    assert!(files.len() >= 10, "files={:?}", files);
+    for f in &files {
+        let text = std::fs::read_to_string(f).unwrap();
+        let fname = f.file_name().unwrap().to_string_lossy().to_string();
+        for t in convert_abc(&text, &fname, None) {
+            let (conv, _) = convert(&t.rsn);
+            assert_eq!(conv.warnings, Vec::<String>::new(), "file={} tune={} rsn={}", fname, t.number, t.rsn);
+        }
+    }
+}
+fn notes_from_mid_bytes(data: &[u8]) -> Vec<(f64,i128)> {
+    let mf = parse_midi(data);
+    let mut out: Vec<(f64,i128)> = vec![];
+    for tr in mf.tracks.iter().skip(1) {
+        let mut on: std::collections::HashMap<i128,i128> = std::collections::HashMap::new();
+        for m in tr {
+            if m.typ=="note_on" && m.vel!=0 { on.insert(m.note, m.abs_tick); }
+            else if (m.typ=="note_on"||m.typ=="note_off") && on.contains_key(&m.note) {
+                let s = on.remove(&m.note).unwrap();
+                out.push((round_to(s as f64 / mf.ticks_per_beat as f64,3), m.note));
+            }
+        }
+    }
+    out.sort_by(|a,b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+    out
+}
+#[test]
+fn test_matches_music21() {
+    // Ported without music21 (test-only oracle): expected (onset,pitch) lists
+    // come from the committed .mid goldens next to each corpus .abc.
+    let Some(dir) = corpus_dir() else { return; };
+    let skip = ["irregular.abc","waltz.abc","voices.abc","overlays.abc"];
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x=="abc").unwrap_or(false)).collect();
+    files.sort();
+    for f in &files {
+        let fname = f.file_name().unwrap().to_string_lossy().to_string();
+        if skip.contains(&fname.as_str()) { continue; }
+        let text = std::fs::read_to_string(f).unwrap();
+        let tunes = convert_abc(&text, &fname, None);
+        let stem = fname.trim_end_matches(".abc").to_string();
+        for t in &tunes {
+            let mid_path = if tunes.len() > 1 { dir.join(format!("{}-{}.mid", stem, t.number)) } else { dir.join(format!("{}.mid", stem)) };
+            if !mid_path.is_file() { continue; }
+            let expected = notes_from_mid_bytes(&std::fs::read(&mid_path).unwrap());
+            let mut ours: Vec<(f64,i128)> = abc_midi_notes(&t.rsn).iter().map(|n| (n.0,n.2)).collect();
+            ours.sort_by(|a,b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+            assert_eq!(ours, expected, "file={} tune={}", fname, t.number);
+        }
+    }
+}
+// ---- Robustness (Python test_abc2rsn.Robustness) ----
+// Python uses random.Random(seed); ported with a local xorshift64 PRNG:
+// same properties asserted (no crash, output compiles / warned), different draws.
+struct XorShift(u64);
+impl XorShift {
+    fn next_u64(&mut self) -> u64 { let mut x = self.0; x ^= x << 13; x ^= x >> 7; x ^= x << 17; self.0 = x; x }
+    fn below(&mut self, n: usize) -> usize { (self.next_u64() % n as u64) as usize }
+    fn chance(&mut self, p: f64) -> bool { (self.next_u64() % 10000) as f64 / 10000.0 < p }
+}
+fn corpus_texts() -> Vec<String> {
+    let Some(dir) = corpus_dir() else { return vec![]; };
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x=="abc").unwrap_or(false)).collect();
+    files.sort();
+    files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect()
+}
+#[test]
+fn test_corrupted_input_never_crashes_and_output_compiles() {
+    let texts = corpus_texts();
+    if texts.is_empty() { return; }
+    let mut rng = XorShift(3);
+    let alphabet: Vec<char> = "ABCDEFGabcdefgzxZ[]|:()-<>/2348,'^_=!{}\"~.HTK:LMV&w \n".chars().collect();
+    for _ in 0..300 {
+        let mut s: Vec<char> = rng_choice(&texts, &mut rng).chars().collect();
+        if s.is_empty() { continue; }
+        let edits = 1 + rng.below(5);
+        for _ in 0..edits {
+            if s.is_empty() { break; }
+            let i = rng.below(s.len());
+            let r = rng.next_u64() as f64 / u64::MAX as f64;
+            if r < 0.4 { s[i] = alphabet[rng.below(alphabet.len())]; }
+            else if r < 0.7 { s.insert(i, alphabet[rng.below(alphabet.len())]); }
+            else { s.remove(i); }
+        }
+        let mutated: String = s.into_iter().collect();
+        for t in convert_abc(&mutated, "test.abc", None) {
+            match convert_named("t.rsn", &t.rsn) {
+                Ok(_) => {}
+                Err(e) => panic!("corrupted input produced uncompiling RSN: {}\nmutated={:?}\nrsn={}", e.format(), mutated, t.rsn),
+            }
+        }
+    }
+}
+fn rng_choice<'a>(texts: &'a [String], rng: &mut XorShift) -> &'a String { &texts[rng.below(texts.len())] }
+#[test]
+fn test_mutated_input_is_valid_or_warned() {
+    let texts = corpus_texts();
+    if texts.is_empty() { return; }
+    let mut rng = XorShift(11);
+    let bits = ["!p!\"_low\"","!fine!|","!D.S.!","!D.C.!|","!dacoda!|","!segno!","!coda!","::|","|::",":::","[K:D]","[K:Eb]=F-|","C,,,,,,","^g''''","^9/2","\nE:|\n","\nw:a//b /*c $d \\e\n","\"^$a//\"","\"C//E\"","Z3","-","&","|1",":|2","\nK:F\n","\nM:3/4\n"];
+    for _ in 0..400 {
+        let mut s = rng_choice(&texts, &mut rng).clone();
+        let edits = 1 + rng.below(4);
+        for _ in 0..edits {
+            if s.is_empty() { break; }
+            let byte_idx: Vec<usize> = s.char_indices().map(|(i,_)| i).collect();
+            let ci = rng.below(byte_idx.len());
+            let i = byte_idx[ci];
+            let offset = if rng.chance(0.0) { 0 } else if rng.below(2) == 0 { 0 } else { 1 };
+            let inj = bits[rng.below(bits.len())];
+            if offset == 0 { s.insert_str(i, inj); } else {
+                let next = byte_idx.get(ci + 1).copied().unwrap_or(s.len());
+                s.insert_str(next, inj);
+            }
+        }
+        for t in convert_abc(&s, "test.abc", None) {
+            if let Err(e) = convert_named("t.rsn", &t.rsn) {
+                assert!(!t.warnings.is_empty(), "silent bad RSN: {}\ninput={:?}\nrsn={}", e.format(), s, t.rsn);
+            }
+        }
+    }
+}
+#[test]
+fn test_command_line() {
+    let bin = env!("CARGO_BIN_EXE_rsn");
+    let dir = std::env::temp_dir().join(format!("rsn-abc-cli-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("song.abc");
+    std::fs::write(&src, tune("C D E F|G4|]")).unwrap();
+    let out = std::process::Command::new(bin).args(["abc", "--midi"]).arg(&src).current_dir(&dir).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    let ok_rsn = dir.join("song.rsn").is_file();
+    let ok_mid = dir.join("song.mid").is_file();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.status.code(), Some(0), "err={}", err);
+    assert!(ok_rsn, "song.rsn missing");
+    assert!(ok_mid, "song.mid missing");
+}
+// ---- FeatureFixtures (Python test_abc2rsn.FeatureFixtures) ----
+// music21 cross-checks replaced by the committed expected (onset,pitch) lists.
+fn fixture_ours(name: &str) -> (TuneRes, Vec<(f64,i128)>) { fixture_ours_idx(name, 0) }
+fn fixture_ours_idx(name: &str, idx: usize) -> (TuneRes, Vec<(f64,i128)>) {
+    let Some(dir) = fixture_dir() else { panic!("fixtures dir not found"); };
+    let text = std::fs::read_to_string(dir.join(name)).unwrap();
+    let tunes = convert_abc(&text, name, None);
+    let t = &tunes[idx];
+    let (conv, _) = convert(&t.rsn);
+    assert_eq!(conv.warnings, Vec::<String>::new(), "fixture {} rsn warnings", name);
+    let mut got: Vec<(f64,i128)> = abc_midi_notes(&t.rsn).iter().map(|n| (n.0,n.2)).collect();
+    got.sort_by(|a,b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+    (tunes.into_iter().nth(idx).unwrap(), got)
+}
+fn check_cli_rust(t: &TuneRes) {
+    let bin = env!("CARGO_BIN_EXE_rsn");
+    let dir = std::env::temp_dir().join(format!("rsn-fixture-cli-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rsn_path = dir.join("f.rsn");
+    std::fs::write(&rsn_path, &t.rsn).unwrap();
+    let out = std::process::Command::new(bin).args(["midi", "--check"]).arg(&rsn_path).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.status.code(), Some(0), "stderr={} stdout={}", err, String::from_utf8_lossy(&out.stdout));
+    assert!(!err.to_lowercase().contains("warning"), "stderr={}", err);
+}
+#[test]
+fn test_tuplets_incl_compound() {
+    if fixture_dir().is_none() { return; }
+    let (t, got) = fixture_ours("tuplets.abc");
+    let exp: Vec<(f64,i128)> = vec![(0.0,60),(0.333,62),(0.667,64),(1.0,65),(2.0,67),(3.0,69),(4.0,60),(4.667,62),(5.333,64),(6.0,65),(7.0,67)];
+    assert_eq!(got, exp);
+    assert_eq!(got.len(), 11);
+    assert_eq!(got.last().unwrap().0 + 1.0, 8.0);
+    check_cli_rust(&t);
+}
+#[test]
+fn test_repeats_voltas_tie_into_ending2() {
+    if fixture_dir().is_none() { return; }
+    let (t, got) = fixture_ours("repeats-voltas-tie.abc");
+    let exp: Vec<(f64,i128)> = vec![(0.0,62),(4.0,66),(8.0,62),(12.0,65)];
+    assert_eq!(got, exp);
+    assert_eq!(got.len(), 4);
+    assert_eq!(got.last().unwrap().0 + 4.0, 16.0);
+    assert!(t.warnings.iter().any(|w| w.contains("tie")), "warnings={:?}", t.warnings);
+    check_cli_rust(&t);
+}
+#[test]
+fn test_grace_notes() {
+    if fixture_dir().is_none() { return; }
+    let (t, got) = fixture_ours("grace-notes.abc");
+    let exp: Vec<(f64,i128)> = vec![(0.0,67),(0.25,69),(1.0,71),(2.0,65),(2.125,64),(2.25,65),(3.0,67)];
+    assert_eq!(got, exp);
+    assert!(t.rsn.contains("\\grace[g4] a4"), "rsn={}", t.rsn);
+    assert!(t.rsn.contains("\\grace[f4 e4] f4"), "rsn={}", t.rsn);
+    assert_eq!(got.last().unwrap().0 + 1.0, 4.0);
+    check_cli_rust(&t);
+}
+#[test]
+fn test_lyrics_fixture() {
+    if fixture_dir().is_none() { return; }
+    let (t, got) = fixture_ours("lyrics.abc");
+    let exp: Vec<(f64,i128)> = vec![(0.0,60),(1.0,62),(2.0,64),(3.0,65),(4.0,67),(6.0,69)];
+    assert_eq!(got, exp);
+    assert!(t.rsn.contains("ly: | One two three four | Five six |"), "rsn={}", t.rsn);
+    assert_eq!(got.last().unwrap().0 + 2.0, 8.0);
+    check_cli_rust(&t);
+}
+#[test]
+fn test_multi_tune() {
+    let Some(dir) = fixture_dir() else { return; };
+    let text = std::fs::read_to_string(dir.join("multi-tune.abc")).unwrap();
+    let tunes = convert_abc(&text, "multi-tune.abc", None);
+    assert_eq!(tunes.len(), 2);
+    let exps: Vec<Vec<(f64,i128)>> = vec![
+        vec![(0.0,60),(1.0,62),(2.0,64)],
+        vec![(0.0,59),(1.0,69),(2.0,67),(3.0,59),(5.0,69)],
+    ];
+    for (i, t) in tunes.iter().enumerate() {
+        let (conv, _) = convert(&t.rsn);
+        assert_eq!(conv.warnings, Vec::<String>::new(), "tune {}", i);
+        let mut got: Vec<(f64,i128)> = abc_midi_notes(&t.rsn).iter().map(|n| (n.0,n.2)).collect();
+        got.sort_by(|a,b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        assert_eq!(got, exps[i], "tune {}", i);
+        check_cli_rust(t);
+    }
+}
+#[test]
+fn test_broken_rhythm_fixture() {
+    if fixture_dir().is_none() { return; }
+    let (t, got) = fixture_ours("broken-rhythm.abc");
+    let exp: Vec<(f64,i128)> = vec![(0.0,69),(0.75,71),(1.0,69),(1.25,71),(2.0,69),(2.875,71),(3.0,69),(3.125,71)];
+    assert_eq!(got, exp);
+    assert_eq!(got.len(), 8);
+    check_cli_rust(&t);
+}
+#[test]
+fn test_mid_tune_key_and_meter_change() {
+    if fixture_dir().is_none() { return; }
+    let (t, got) = fixture_ours("key-meter-change.abc");
+    let exp: Vec<(f64,i128)> = vec![(0.0,60),(1.0,62),(2.0,64),(3.0,65),(4.0,71),(5.0,72),(6.0,74),(7.0,76),(9.0,66)];
+    assert_eq!(got, exp);
+    assert!(t.rsn.contains("\\time 3/4"), "rsn={}", t.rsn);
+    assert!(t.rsn.contains("\\key G"), "rsn={}", t.rsn);
+    assert_eq!(got.last().unwrap().0 + 2.0, 11.0);
+    check_cli_rust(&t);
 }
