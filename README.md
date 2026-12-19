@@ -20,6 +20,8 @@ and hand-written parsers in place of Python `re`).
 | `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, port of `rsn2ly.py`; byte-identical on all golden corpora |
 | `rsn pdf <in.rsn> [-o out.pdf] [--png] [--paper a4\|a5\|letter]` | **implemented** | renders `.ly` to a temp dir, then shells to `lilypond` on PATH (clean error if missing); `--png` passes through |
 | `rsn audio <in.rsn> [-o out.wav] [--soundfont file.sfz\|file.sf2] [--impl sfizz\|fluidsynth] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then `sfizz_render` (`.sfz`) or `fluidsynth -F` (`.sf2`); no default soundfont bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
+| `rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [`--device cpu\|cuda`] [--threads N] [--force]` | **implemented** | runs external SheetSage2 (`run_transcribe.py`) into a staging dir, installs `abc/<slug>.abc` + `transcribe/` artifacts; refuses to overwrite a differing abc (see below) |
+| `rsn pipeline <audio> --slug SLUG [transcribe flags] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz\|fluidsynth] [--by-staff]` | **implemented** | transcribe → abc→rsn → midi → pdf → audio stems as 5 numbered stages; resumable, `--force` replaces differing outputs |
 
 Exit codes for `midi` match the Python tool: `0` success, `1` RSN error
 (`<file>:<line>:<col> error RSN-<code>: <message>` on stderr), `2` IO error.
@@ -58,6 +60,47 @@ rsn audio in.rsn --stems-dir stems --soundfont font.sf2 --soundfont-for bass=oth
 - Rendering is deterministic: repeated runs produce byte-identical WAVs with
   both fluidsynth and sfizz_render (verified in `tests/audio_stems.rs`).
 
+### Transcribe & pipeline
+
+`rsn transcribe` runs the external SheetSage2 model
+(`run_transcribe.py` in a SheetSage2 checkout) on an audio file and
+installs its ABC output into the reson8 song layout; `rsn pipeline`
+chains that with ABC → RSN (`rsn abc` internals), MIDI, PDF and audio stems.
+
+```
+rsn transcribe song.wav --slug my-song
+rsn transcribe song.wav --slug my-song --max-seconds 60 --threads 4
+rsn pipeline song.wav --slug my-song --soundfont fonts/piano.sf2
+rsn pipeline song.wav --slug my-song --skip-pdf --skip-audio   # abc + rsn + midi only
+```
+
+- Defaults: `--out-root ~/Projects/reson8/songs`, `--sheetsage2` from
+  `$RSN_SHEETSAGE2` else `~/Projects/sheetsage2-cpu`, `--python` from
+  `$RSN_PYTHON` else `python3`. Missing SheetSage2 dir/runner, Python or
+  audio file are reported as a numbered list on stderr, exit 1.
+- The model runs as a subprocess with stdout/stderr inherited (progress
+  streams unbuffered) into the staging dir `<out-root>/<slug>/.transcribe-tmp/`,
+  which is removed on success and kept (path reported) on failure.
+- Optional `--max-seconds N`, `--device cpu|cuda` and `--threads N` are
+  forwarded to `run_transcribe.py` only when supplied.
+- Layout created under `<out-root>/<slug>/`: `abc/<slug>.abc` (the model's
+  `score.abc`), `transcribe/` (`melody.mid`, `structure.lab`,
+  `tokens.json`/`tokens.txt` when present), `rsn/<slug>.rsn` + `<slug>.mid`
+  (pipeline), `pdf/<slug>.pdf` (pipeline, unless `--skip-pdf`),
+  `audio/` stems (pipeline, unless `--skip-audio`).
+- Overwrite guard: an existing `<slug>.abc` (or, in the pipeline, the
+  generated `.rsn`) that *differs* is never overwritten — the command exits 1
+  with `already exists, refusing to overwrite original (use --force to replace)`.
+  Byte-identical outputs are kept with a note, which (with the pipeline's
+  stage outputs staying in place) makes re-runs resumable. `--force`
+  replaces differing files.
+- Pipeline stages are printed as `[1/5] transcribe` … `[5/5] audio`; any
+  stage failure stops the run, exits 1 naming the stage, and leaves
+  already-written outputs in place. Missing `lilypond` warns and skips the
+  PDF stage (not a failure); the audio stage warns and skips when no
+  `--soundfont` is given, otherwise it renders per-part stems into
+  `<slug>/audio/` (`--soundfont-for PART=PATH`, `--impl sfizz|fluidsynth`
+  and `--by-staff` behave as for `rsn audio --stems-dir`).
 ## Architecture
 
 The Rust code mirrors the Python pass structure (structure → form/play-order
@@ -96,8 +139,9 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
   (accidentals/ties/slurs/hairpins resolution via a mark arena, lyrics,
   overlays), repeat/volta fixing, play-order links, and tune assembly
   with the same output naming/dedup rules as Python.
-- `src/main.rs` — CLI: `midi`, `abc`, `ly`, `pdf` (via `lilypond`) and
-  `audio` (via `sfizz_render`/`fluidsynth`) all implemented.
+- `src/main.rs` — CLI: `midi`, `abc`, `ly`, `pdf` (via `lilypond`),
+  `audio` (via `sfizz_render`/`fluidsynth`), `transcribe` (via SheetSage2's
+  `run_transcribe.py`) and `pipeline` (all of the above chained) all implemented.
 
 ## Port status (per Python feature)
 
@@ -123,6 +167,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 | `rsn2ly.py` (RSN → LilyPond) | done — byte-identical `.ly` on 18 examples + 13 reson8 |
 | `rsn2pdf.py` (RSN → PDF via LilyPond) | done — twinkle + 13 reson8 render via `rsn pdf` |
 | Audio rendering (sfizz/fluidsynth) | done (no Python oracle) — `rsn audio --soundfont …`, plus per-part/per-staff stems via `--stems-dir` |
+| Transcribe + pipeline (SheetSage2 → abc/rsn/midi/pdf/audio) | done (no Python oracle) — `rsn transcribe` / `rsn pipeline`; stub-based tests in `tests/transcribe_pipeline.rs` (no real model) |
 
 ## Build & test
 

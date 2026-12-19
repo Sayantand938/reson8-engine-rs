@@ -86,6 +86,26 @@ exits 2 naming the flag; `--soundfont-for` with an unknown part exits 2
 naming it and writes nothing. Repeat runs are byte-identical under both
 renderers (determinism asserted in `tests/audio_stems.rs`).
 
+### Transcribe and pipeline
+
+`rsn transcribe` / `rsn pipeline` have no Python oracle: they drive the
+external SheetSage2 checkout (`run_transcribe.py`) and then reuse the
+implemented abc/midi/pdf/audio internals. Verified with a stub
+SheetSage2 (`tests/transcribe_pipeline.rs`, fake `run_transcribe.py`
+writing a 2-bar ABC + minimal MIDI + `tokens.txt`; the test Python is
+`/tmp/opencode/rsn-venv/bin/python` when present):
+
+| Feature | Result |
+| --- | --- |
+| `rsn transcribe` installs `abc/<slug>.abc` + `transcribe/` artifacts, removes staging, prints slug/abc/artifact manifest | PASS (stub) |
+| `rsn pipeline --skip-audio` produces rsn + mid; stages `[1/5]`–`[5/5]` printed; second run resumable (identical outputs kept) | PASS (stub) |
+| Pipeline PDF stage renders via lilypond when present | PASS (stub, lilypond on PATH) |
+| Missing SheetSage2 dir / Python → numbered error list, exit 1, naming `--sheetsage2`/`RSN_SHEETSAGE2` resp. `--python`/`RSN_PYTHON` | PASS |
+| Differing existing abc → `already exists, refusing to overwrite original (use --force to replace)`, exit 1, original unchanged, staging kept | PASS |
+
+Determinism is not asserted for the transcribe stage (model output);
+the abc→rsn→midi stages downstream of it are the byte-identical ports
+covered above.
 ## Extra differential checks (not committed goldens)
 
 - ABC fixtures → Python `abc2rsn.py` → both converters: broken-rhythm,
