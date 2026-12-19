@@ -170,7 +170,7 @@ pub fn load_source(path:&str,stack:&[String])->Res<(Vec<(String,Src)>,Vec<(Strin
  load_source_text(path,None,stack)
 }
 pub fn load_source_text(path:&str,text_in:Option<String>,stack:&[String])->Res<(Vec<(String,Src)>,Vec<(String,Src)>)>{
- let mut text=text_in.unwrap_or(read_text(path)?);
+ let mut text=match text_in{ Some(t)=>t, None=>read_text(path)? };
  if text.starts_with('\u{feff}'){ text=text[1..].to_string(); }
  let raw:Vec<String>=text.split('\n').map(|s|s.to_string()).collect();
  let mut frontmatter=vec![]; let mut start=0usize;
