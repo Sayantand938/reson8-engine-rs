@@ -73,6 +73,9 @@ impl PartialOrd for Fraction { fn partial_cmp(&self,o:&Fraction)->Option<Orderin
 impl Ord for Fraction { fn cmp(&self,o:&Fraction)->Ordering{ (self.num*o.den).cmp(&(o.num*self.den)) } }
 
 impl std::ops::AddAssign for Fraction{ fn add_assign(&mut self,o:Fraction){ *self=*self+o; } }
+impl std::ops::MulAssign for Fraction{ fn mul_assign(&mut self,o:Fraction){ *self=*self*o; } }
+impl std::iter::Sum<Fraction> for Fraction{ fn sum<I:Iterator<Item=Fraction>>(iter:I)->Self{ iter.fold(Fraction::zero(),|a,b|a+b) } }
+impl<'a> std::iter::Sum<&'a Fraction> for Fraction{ fn sum<I:Iterator<Item=&'a Fraction>>(iter:I)->Self{ iter.fold(Fraction::zero(),|a,b|a+*b) } }
 impl std::ops::SubAssign for Fraction{ fn sub_assign(&mut self,o:Fraction){ *self=*self-o; } }
 pub fn round_half_even_f64(x: f64) -> f64 {
     // Python round(): bankers rounding

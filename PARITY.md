@@ -11,7 +11,10 @@ hairpins, motifs, D.S. al coda, fermata, in-bar voices, tuplets, and
 tab hammer-ons — byte-compared against Python output, plus identical
 error text/exit codes on invalid inputs.
 
-**Result: 18/18 committed examples byte-identical (100%).**
+**Result: 18/18 committed MIDI examples byte-identical (100%), and the
+ABC port is byte-identical on every ABC corpus checked (100%): 11/11
+examples (13 tunes), 7/7 fixtures, 13/13 reson8 originals. Stderr
+warning text is identical to Python on all of those corpora.**
 
 ## Committed examples
 
@@ -49,6 +52,50 @@ error text/exit codes on invalid inputs.
 - Invalid-input errors (unknown token, unlabelled line with parts,
   bad suffix order): identical `RSN-E…` text and positions in both.
 
+
+## ABC port (`rsn abc`, port of `abc2rsn.py`)
+
+Method: `tests/abc_golden.rs` runs `rsn abc` and byte-compares against
+(a) the committed `examples/abc/*.rsn`, (b) the 7 fixtures converted with
+the Python oracle at test time, and (c) the 13 reson8 originals in
+`../reson8/songs/*/abc/*.abc` converted with the Python oracle at test
+time. Stderr is compared byte-for-byte and note counts are compared via
+`rsn midi --check` on both outputs.
+
+| Corpus | Result |
+| --- | --- |
+| `examples/abc/*.abc` → committed `.rsn` | 11/11 files, 13/13 tunes byte-identical |
+| `tests/fixtures/abc/*.abc` → Python oracle | 7/7 files byte-identical (multi-tune emits 2 files) |
+| reson8 originals → Python oracle | 13/13 files byte-identical |
+| Warnings (stderr) on the above | identical text and order |
+
+Per-feature status (all done, byte-identical where exercised):
+
+| Feature | Status |
+| --- | --- |
+| Headers (X/T/C/O/S/N/Z/R/H/W, file header, %%MIDI program) | done |
+| Voices (V:, inline fields, clefs, programs, overlays `&`) | done |
+| Repeats/voltas (counts, `::`, incomplete groups, start/end clash) | done |
+| Grace notes (`{}` and `{/}` acciaccatura) | done |
+| Lyrics (`w:` syllables, holds/skips/bar entries, tied-into notes) | done |
+| Chord symbols (`"..."`, annotations `^_` etc.) | done |
+| Tuplets (`(p:q:r`, defaults by meter) | done |
+| Key/meter/tempo changes (mid-tune, inline, `exp` keys, HP pipes) | done |
+| Multi-tune files (`--tune`, output naming/dedup) | done |
+| Decorations/jumps (`!...!`, `+...+`, U:, m: macros, D.C./D.S./fine/coda) | done |
+| Microtones (`^n/d`, `_n/d`, cents limits/warnings) | done |
+| Broken rhythm, ties/slur/hairpin cleanup, pickup & free meter | done |
+
+Additional synthetic differential checks (byte + stderr identical):
+microtones with user decorations and chord symbols, segno/D.S. al coda/
+fine jumps, bogus decorations with dangling slurs/hairpins, static and
+transposing macros, `none`/`exp` keys, multi-bar rests, incomplete
+voltas, overlays, and accidental/tie carry across bars.
+
+Known ABC deviations: none observed. Python `%g` float formatting is
+reimplemented for tempo/weight values (`py_g` in `src/abc.rs`); all
+values exercised by the corpora match.
+
 ## Known deviations (not exercised by the examples)
 
 1. `BarParser::expand` counts `!`/`*` repeats but does not raise the
@@ -64,5 +111,6 @@ error text/exit codes on invalid inputs.
 
 ## Not yet ported
 
-`abc` (ABC → RSN), `ly` (RSN → LilyPond), `pdf`, `audio` subcommands
-are stubs that exit 1 with `not yet ported`. See README roadmap.
+`ly` (RSN → LilyPond), `pdf`, `audio` subcommands are stubs that exit 1
+with `not yet ported`. See README roadmap. The `abc` subcommand is
+implemented (see the ABC section above).

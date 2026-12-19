@@ -1,9 +1,11 @@
 # rsn-rust
 
 A Rust port of the Python RSN tools in `../rsn` (`rsn2midi.py`, the oracle).
-The port target is **byte-identical MIDI output**: for every committed
+The port target is **byte-identical output**: for every committed
 example `.rsn`, `rsn midi` produces a `.mid` byte-for-byte equal to the
-committed file. See `PARITY.md` for the measured per-file status.
+committed file, and `rsn abc` produces RSN text byte-for-byte equal to
+Python `abc2rsn.py` (all committed ABC examples, ABC fixtures and the
+13 reson8 originals). See `PARITY.md` for the measured per-file status.
 
 No external crates: the binary uses only the Rust standard library
 (hand-rolled argument parsing, a small exact-rational `Fraction` type,
@@ -14,7 +16,7 @@ and hand-written parsers in place of Python `re`).
 | Command | Status | Notes |
 | --- | --- | --- |
 | `rsn midi <in.rsn> [-o out.mid] [--check]` | **implemented** | RSN → SMF (type 1, 960 PPQ), port of `rsn2midi.py` |
-| `rsn abc <in.abc> ...` | stub | errors `not yet ported` (ABC → RSN is the next port) |
+| `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, port of `abc2rsn.py`; byte-identical on all golden corpora |
 | `rsn ly <in.rsn> ...` | stub | errors `not yet ported` (RSN → LilyPond follows the ABC port) |
 | `rsn pdf <in.rsn> [-o out.pdf]` | stub | structured to render `.ly` then shell to `lilypond`; blocked on `ly` |
 | `rsn audio <in.rsn> [-o out.wav] [--impl sfizz\|fluidsynth]` | stub | structured to render `.mid` then shell to sfizz/fluidsynth |
@@ -56,7 +58,12 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
   Notes live in an arena (`Vec<NoteEv>`, referenced by index) — the Rust
   analogue of Python sharing `NoteEv` objects between a voice's
   `last_notes`, the settle pass, and tie/hold origins.
-- `src/main.rs` — CLI: `midi` implemented; `abc`/`ly`/`pdf`/`audio` stubs
+- `src/abc.rs` — ABC → RSN port: field parsers (meter/key/tempo/length),
+  `TuneParser` (headers, voices, macros, user decorations), `VoiceWriter`
+  (accidentals/ties/slurs/hairpins resolution via a mark arena, lyrics,
+  overlays), repeat/volta fixing, play-order links, and tune assembly
+  with the same output naming/dedup rules as Python.
+- `src/main.rs` — CLI: `midi` and `abc` implemented; `ly`/`pdf`/`audio` stubs
   (the `pdf`/`audio` arms already structure the intended external
   `lilypond` / `sfizz`/`fluidsynth` `Command` calls).
 
@@ -80,7 +87,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 | Tablature (tunings, capo, h/p/slide linking, bends), percussion (GM kit, custom `kit`) | done |
 | Sustain/soft pedal CC64/CC67, ottava, transposition, articulations, slurs | done |
 | Lyrics / chord symbols / figured bass | parsed & checked, not performed (as in Python) |
-| `abc2rsn.py` (ABC → RSN) | stub — next port |
+| `abc2rsn.py` (ABC → RSN) | done — byte-identical on examples, fixtures, reson8 originals |
 | `rsn2ly.py` (RSN → LilyPond) | stub — after ABC |
 | `rsn2pdf.py`, audio rendering | stub (blocked on `ly` / on rendering) |
 
@@ -92,7 +99,11 @@ cargo test            # unit/smoke tests + golden byte-compare harness
 cargo run -- midi ../rsn/examples/1-twinkle.rsn --check
 ```
 
-`tests/golden.rs` runs the binary on every committed example
+`tests/abc_golden.rs` runs `rsn abc` on the 11 ABC examples (13 tunes,
+byte-compared to the committed `.rsn`), the 7 ABC fixtures and the 13
+reson8 originals (byte-compared, stderr-compared and note-count-compared
+against the Python oracle generated at test time; skips gracefully when
+the oracle/venv is absent). `tests/golden.rs` runs the binary on every committed example
 (`../rsn/examples/*.rsn` and `../rsn/examples/abc/*.rsn` that has a
 committed `.mid`) and byte-compares against the committed `.mid`,
 printing per-file PASS/FAIL with the first-diff offset. If the oracle
@@ -101,10 +112,9 @@ checkout is not next to this crate it skips gracefully; point
 
 ## Roadmap
 
-1. Port `abc2rsn.py` behind `rsn abc` (then golden-test ABC → RSN → MIDI).
-2. Port `rsn2ly.py` behind `rsn ly`; wire `rsn pdf` to `lilypond`.
-3. Audio: render MIDI then invoke sfizz/fluidsynth from `rsn audio`.
-4. Port the Python test suites (231 tests) as Rust integration tests.
+1. Port `rsn2ly.py` behind `rsn ly`; wire `rsn pdf` to `lilypond`.
+2. Audio: render MIDI then invoke sfizz/fluidsynth from `rsn audio`.
+3. Port the Python test suites (231 tests) as Rust integration tests.
 
 ## License
 

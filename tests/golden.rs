@@ -75,8 +75,8 @@ fn smoke_midi_and_stubs() {
     // --check
     let s = Command::new(bin).args(["midi"]).arg(&src).arg("--check").output().unwrap();
     assert!(s.status.success());
-    // stubs must error with 'not yet ported'
-    for sub in ["abc", "ly", "pdf", "audio"] {
+    // abc is implemented (see tests/abc_golden.rs); remaining stubs error
+    for sub in ["ly", "pdf", "audio"] {
         let s = Command::new(bin).arg(sub).arg("x").output().unwrap();
         assert!(!s.status.success(), "{} stub should fail", sub);
         assert!(String::from_utf8_lossy(&s.stderr).contains("not yet ported"), "{} stub message", sub);

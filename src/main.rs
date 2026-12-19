@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--check]   (not yet ported)\n  rsn ly <input.rsn> [-o out.ly] [--check]      (not yet ported)\n  rsn pdf <input.rsn> [-o out.pdf]              (not yet ported)\n  rsn audio <input.rsn> [-o out.wav] [--impl sfizz|fluidsynth]  (not yet ported)\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--check]      (not yet ported)\n  rsn pdf <input.rsn> [-o out.pdf]              (not yet ported)\n  rsn audio <input.rsn> [-o out.wav] [--impl sfizz|fluidsynth]  (not yet ported)\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None;
@@ -28,7 +28,7 @@ fn main(){
  let cmd=args[1].as_str();
  match cmd{
    "midi"=>{ exit(run_midi(&args[2..])); }
-   "abc"=>{ let (pos,_,_,_)=parse_args(&args[2..]); if pos.is_empty(){ eprintln!("rsn abc: missing input"); exit(2);} exit(stub("abc")); }
+   "abc"=>{ exit(run_abc(&args[2..])); }
    "ly"=>{ let (pos,_,_,_)=parse_args(&args[2..]); if pos.is_empty(){ eprintln!("rsn ly: missing input"); exit(2);} exit(stub("ly")); }
    "pdf"=>{ let (pos,out,_,_)=parse_args(&args[2..]);
      if pos.is_empty(){ eprintln!("rsn pdf: missing input"); exit(2); }
@@ -43,6 +43,90 @@ fn main(){
      let _=(out,impl_arg); exit(stub("audio")); }
    "-h"|"--help"|"help"=>{ print_help(); }
    _=>{ eprintln!("rsn: unknown subcommand {:?}",cmd); print_help(); exit(2); }
+ }
+}
+fn run_abc(args:&[String])->i32{
+ let mut pos:Vec<String>=vec![];
+ let mut out:Option<String>=None;
+ let mut tune:Option<String>=None;
+ let mut midi=false; let mut stdout_flag=false;
+ let mut i=0;
+ while i<args.len(){
+   match args[i].as_str(){
+     "-o"|"--output"=>{ i+=1; if i<args.len(){ out=Some(args[i].clone()); } }
+     "--tune"=>{ i+=1; if i<args.len(){ tune=Some(args[i].clone()); } }
+     "--midi"=>{ midi=true; }
+     "--stdout"=>{ stdout_flag=true; }
+     "-h"|"--help"=>{ print_help(); return 0; }
+     s if s.starts_with("--output=")=>{ out=Some(s["--output=".len()..].to_string()); }
+     s if s.starts_with("--tune=")=>{ tune=Some(s["--tune=".len()..].to_string()); }
+     s=>pos.push(s.to_string()),
+   }
+   i+=1;
+ }
+ if pos.is_empty(){ eprintln!("rsn abc: missing input"); return 2; }
+ let input=pos[0].clone();
+ let text=match std::fs::read(&input){
+   Ok(bytes)=>String::from_utf8_lossy(&bytes).to_string(),
+   Err(e)=>{
+     use std::io::ErrorKind;
+     let msg=match e.kind(){
+       ErrorKind::NotFound=>format!("[Errno 2] No such file or directory: '{}'",input),
+       ErrorKind::PermissionDenied=>format!("[Errno 13] Permission denied: '{}'",input),
+       _=>format!("{}",e),
+     };
+     eprintln!("{}: {}",input,msg); return 2;
+   }
+ };
+ let tunes=rsn::abc::convert_abc(&text,&input,tune.as_deref());
+ if tunes.is_empty(){
+   if let Some(t)=&tune{ eprintln!("{}: no tunes found with X:{}",input,t); } else { eprintln!("{}: no tunes found",input); }
+   return 1;
+ }
+ let mut status=0;
+ let base_src=out.clone().unwrap_or_else(||input.clone());
+ let base=strip_ext(&base_src);
+ let numbers:Vec<String>=tunes.iter().map(|t|t.number.clone()).collect();
+ let names=rsn::abc::output_names(&base,&numbers);
+ for (k,t) in tunes.iter().enumerate(){
+   for w in &t.warnings{ eprintln!("{}",w); }
+   if stdout_flag{
+     print!("{}",t.rsn);
+     if k+1<tunes.len(){ println!(); }
+     continue;
+   }
+   let outpath=names[k].clone();
+   if tunes.len()>1 && outpath!=format!("{}-{}.rsn",base,t.number){
+     eprintln!("{}: warning: X:{} is repeated or not usable in a file name; written to {}",input,t.number,outpath);
+   }
+   if let Err(e)=std::fs::write(&outpath,&t.rsn){ eprintln!("{}: {}",outpath,e); return 2; }
+   let mut msg=format!("Wrote {}: {}",outpath,t.title);
+   if midi{
+     match Converter::from_path(&outpath){
+       Ok(mut conv)=>{
+         match conv.convert(){
+           Ok(data)=>{
+             let mid=format!("{}.mid",strip_ext(&outpath));
+             match std::fs::write(&mid,&data){
+               Ok(_)=>{ msg+=&format!(" -> {} ({} notes)",mid,conv.stats_notes); }
+               Err(e)=>{ eprintln!("{}: {}",mid,e); status=1; }
+             }
+           }
+           Err(e)=>{ eprintln!("{}",e.format()); status=1; }
+         }
+       }
+       Err(e)=>{ if e.code=="IO"{ eprintln!("{}: {}",outpath,e.message); } else { eprintln!("{}",e.format()); } status=1; }
+     }
+   }
+   println!("{}",msg);
+ }
+ status
+}
+fn strip_ext(p:&str)->String{
+ let slash=p.rfind('/').map(|x|x+1).unwrap_or(0);
+ match p[slash..].rfind('.'){
+   Some(d) if d>0=>p[..slash+d].to_string(),
+   _=>p.to_string(),
  }
 }
 fn run_midi(args:&[String])->i32{
