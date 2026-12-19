@@ -1,5 +1,10 @@
 # Parity report — rsn-rust vs Python oracle (`../rsn`)
 
+## Retirement note (2026-12-19)
+
+The Python implementation formerly in `../rsn` has been retired and deleted after verification. Its full git history (including `RSN-1.0.zip` and the Python sources/tests) is preserved in the committed bundle `archive/rsn-python-legacy.bundle` (745K, `git bundle verify` passed; HEAD `fe95b69`). This Rust repo is now the home of RSN: spec docs were migrated to `docs/`, examples to `examples/`, ABC fixtures to `tests/fixtures/abc/`, and the cheat sheet to both `docs/RSN-cheatsheet-for-AI.md` and `RSN-cheatsheet-for-AI.md`. References below to the Python oracle and `../rsn` paths are historical; golden tests now read the committed local copies, and the live Python-oracle comparison tests (`abc_fixtures_match_python_oracle`, reson8 originals, `ly_*_byte_identical`) skip gracefully when the Python scripts/venv are absent (recoverable from the bundle). `cargo test --release` passes with no Python repo present.
+
+
 Measured 2026-12-19. Method: run `rsn midi <example>.rsn -o out.mid` and
 byte-compare (`cmp`) with the committed `.mid` next to each `.rsn`.
 Cross-checks: the same comparison for (a) the 7 ABC fixtures in

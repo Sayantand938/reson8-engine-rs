@@ -1,6 +1,6 @@
 # rsn-rust
 
-A Rust port of the Python RSN tools in `../rsn` (`rsn2midi.py`, the oracle).
+A Rust implementation of RSN 1.0. It began as a port of the Python RSN tools (`rsn2midi.py`, `abc2rsn.py`, `rsn2ly.py`, `rsn2pdf.py`); the Python implementation is now retired and archived as the git bundle `archive/rsn-python-legacy.bundle` (HEAD `fe95b69`), and this Rust repo is the home of RSN — spec documents now in `docs/`, examples in `examples/`, fixtures in `tests/fixtures/`.
 The port target is **byte-identical output**: for every committed
 example `.rsn`, `rsn midi` produces a `.mid` byte-for-byte equal to the
 committed file, and `rsn abc` produces RSN text byte-for-byte equal to
@@ -280,4 +280,4 @@ coverage map in `PARITY.md`. Shared MIDI helpers live in `tests/common/mod.rs`.
 
 ## License
 
-None declared — matching the Python repo, which ships no license file.
+None declared — the retired Python repo shipped no license file either.
