@@ -5,6 +5,13 @@ Release binaries are published by CI on GitHub Releases when a version
 tag is pushed; the notes there are generated from the commit history
 since the previous tag.
 
+## [0.3.1] - 2026-12-19
+
+### Fixed
+
+- Stems whose font comes from `[defaults]` now also pick up
+  `[defaults] preset` (previously only the soundfont was inherited).
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

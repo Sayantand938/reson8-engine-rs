@@ -339,7 +339,7 @@ fn resolve_stem_font_impl(
     }
     if font.is_none() {
         font = cfg.and_then(|c| c.defaults_soundfont());
-        if font.is_some() { font_src = "explicit"; }
+        if font.is_some() { font_src = "defaults"; }
     }
     let font = match font {
         Some(f) => f,
@@ -374,7 +374,9 @@ fn resolve_stem_font_impl(
         None => None,
     };
     let preset = header_val(fields, &format!("audio.{}.preset", part))
-        .or_else(|| if font_src == "header-instrument" {
+        .or_else(|| if font_src == "defaults" {
+            cfg.and_then(|c| c.defaults_preset())
+        } else if font_src == "header-instrument" {
             header_instrument.as_ref().and_then(|n| cfg.and_then(|c| c.instrument_preset(n)))
         } else if font_src == "cfg-instrument" {
             cfg_instrument.as_ref().and_then(|n| cfg.and_then(|c| c.instrument_preset(n)))
