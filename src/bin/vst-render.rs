@@ -271,11 +271,40 @@ fn main() {
     }
     if preset_path.is_some() {
         // Some plugins (Decent Sampler) stream samples asynchronously
-        // after a state/preset load and only finish while idle; give
-        // the loader a moment before processing starts (the silence
-        // preroll below is not a substitute: loading stalls while
-        // the plugin is processing in at least one known plugin).
-        std::thread::sleep(std::time::Duration::from_millis(2000));
+        // after a state/preset load and only finish while idle;
+        // loading also stalls while the plugin is processing, so
+        // notes rendered too early are silently lost. Poll the
+        // saved state until it stabilizes (sampled plugins gain
+        // _fileLength markers as samples register; the pre-load
+        // state is stable-but-empty, hence the marker guard), with
+        // time-based fallbacks for non-sampling plugins.
+        let start = std::time::Instant::now();
+        let mut last: Vec<u8> = vec![];
+        let mut stable = 0usize;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let elapsed = start.elapsed();
+            match plugin.save_state() {
+                Ok(state) => {
+                    let markers = state.windows(11).filter(|w| *w == b"_fileLength").count();
+                    if state == last {
+                        stable += 1;
+                    } else {
+                        stable = 0;
+                        last = state;
+                    }
+                    let ready_sampled = markers > 0 && stable >= 3;
+                    let ready_plain = stable >= 3 && elapsed >= std::time::Duration::from_millis(3000);
+                    if ready_sampled || ready_plain || elapsed >= std::time::Duration::from_secs(15) {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    break;
+                }
+            }
+        }
     }
     // Prefer the requested rate; keep the plugin's own rate if it refuses.
     if (plugin.sample_rate() - rate as f64).abs() > 1.0 {

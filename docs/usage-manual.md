@@ -257,6 +257,23 @@ in its RSN header, e.g. `audio.ins.instrument: piano` or
 and runs that stage when a config supplies the fonts even without
 `--soundfont`.
 
+### Decent Sampler (VST) setup and preset states
+
+Install the plugin with `scripts/setup-decent-sampler.sh` (pinned
+official 1.48.0 Linux static tarball, into `~/.vst3/`), then copy
+`examples/reson8-global-config.toml` to
+`~/.config/reson8/config.toml` and adjust paths. Per-instrument
+presets are plugin state files, generated from each pack's
+`.dspreset` with `examples/make-decent-state.py` (template:
+`examples/decent-default-state.bin`, captured from a fresh load);
+SFZ libraries can be converted first with
+`examples/sfz-to-dspreset.py`. Reference the generated state as the
+instrument's `preset =` in the global config. Prefer raw state files
+(`.bin`, with absolute sample paths) over `.vstpreset` files:
+Decent Sampler presets saved as `.vstpreset` store relative sample
+paths that mis-resolve in preset context and render silence
+(exit 0) — verified against Decent Sampler 1.48.0.
+
 ## `rsn transcribe` — SheetSage2 audio to ABC, installed in the song layout
 
 ```bash

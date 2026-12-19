@@ -35,6 +35,7 @@ fn main(){
    "transcribe"=>{ exit(run_transcribe(&args[2..])); }
    "pipeline"=>{ exit(run_pipeline(&args[2..])); }
    "renumber"=>{ exit(run_renumber(&args[2..])); }
+   "--version"|"-V"|"version"=>{ println!("rsn {}", env!("CARGO_PKG_VERSION")); }
    "-h"|"--help"|"help"=>{ print_help(); }
    _=>{ eprintln!("rsn: unknown subcommand {:?}",cmd); print_help(); exit(2); }
  }

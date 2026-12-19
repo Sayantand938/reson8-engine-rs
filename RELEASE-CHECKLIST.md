@@ -38,11 +38,12 @@ Ordered by impact. Checked-off items need a listen/test, not just code.
       make-decent-state.py + decent-default-state.bin live in
       ~/.local/share/sfz-libraries/ only; document regeneration in
       the manual so states can be rebuilt from pack .dspreset files.
-- [ ] Helper preload wait is a fixed 2 s after preset load; verify
-      first-note integrity on the largest pack (Modern Acoustic,
-      275 MB) full-song render, or poll plugin readiness instead.
-- [ ] Test the .vstpreset preset path in the helper (only raw state
-      files are proven so far).
+- [x] Helper preload: fixed wait replaced with save_state polling
+      (_fileLength markers + stability, 15 s cap); verified first
+      note intact on the largest pack (Modern Acoustic, 275 MB).
+- [x] Test the .vstpreset preset path in the helper: mechanically
+      works, but stock Decent .vstpreset files render silence
+      (relative-path bug) — documented; raw state files preferred.
 
 ### Engine / pipeline decisions
 
@@ -57,7 +58,7 @@ Ordered by impact. Checked-off items need a listen/test, not just code.
 - [ ] GitHub remote + push, CI green (with fluidsynth/lilypond
       installed so audio tests run), release-workflow dry run.
 - [ ] LICENSE file + Cargo license field.
-- [ ] Fix skills-hub doc drift (midi.swing, mix.gains_by_channel).
+- [x] Fix skills-hub doc drift (midi.swing, mix.gains_by_channel).
 - [ ] rsn --version.
 
 ## P0 — blockers
@@ -73,16 +74,16 @@ Ordered by impact. Checked-off items need a listen/test, not just code.
       the GitHub Release carries Linux/macOS/Windows binaries, each
       `.sha256`, and generated notes; smoke-test each binary
       (`rsn --help`, `rsn midi` on the Twinkle example).
-- [ ] Add a `LICENSE` file (pick MIT or Apache-2.0) and the matching
-      `license` field in `Cargo.toml`. There is none today.
-- [ ] Fix skill-doc drift in the skills-hub repo: `reference/arrangement.md`
+- [x] Add a `LICENSE` file (MIT chosen) and the matching
+      `license` field in `Cargo.toml`.
+- [x] Fix skill-doc drift in the skills-hub repo: `reference/arrangement.md`
       still claims `midi.swing` and `mix.gains_by_channel` are read by
       the engine — neither exists in `src/`. Remove the claims or
       implement them; engine `docs/` is the truth.
 
 ## P1 — quality bar for a public release
 
-- [ ] `rsn --version` printing the Cargo version (today only `--help`).
+- [x] `rsn --version` printing the Cargo version.
 - [ ] Fuzz hardening beyond the 17-case battery in `tests/robustness.rs`:
       mutational fuzzing of `midi`/`ly`/`abc` inputs in CI; document the
       remaining invariant-based `unwrap()`s (abc/ly/convert) and why

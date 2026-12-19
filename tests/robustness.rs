@@ -104,3 +104,13 @@ fn malformed_inputs_never_panic() {
         assert_no_panic(&o, &format!("abc case {}", name));
     }
 }
+#[test]
+fn version_flag_prints_cargo_version() {
+    let o = run(&["--version"]);
+    assert!(o.status.success(), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(out.contains(&format!("rsn {}", env!("CARGO_PKG_VERSION"))), "stdout: {}", out);
+    let o = run(&["-V"]);
+    assert!(o.status.success());
+    assert!(String::from_utf8_lossy(&o.stdout).contains("rsn "));
+}

@@ -1,0 +1,58 @@
+# Reson8 global audio config — Decent Sampler (VST3) is the default
+# renderer for this machine's pipeline. sfizz/fluidsynth renderer
+# support remains in the engine as a dormant fallback (pass an
+# explicit --soundfont/--impl to use it), but no profile below uses it.
+# Layering: CLI flags > RSN header audio.<part>.* > this file > inference.
+
+[defaults]
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/mg-soft-nylon/mg-soft-nylon-state.bin"
+
+[instruments.mg-nylon]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/mg-soft-nylon/mg-soft-nylon-state.bin"
+
+[instruments.meta-nylon]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/meta-nylon-guitar/decent-meta-state.bin"
+
+[instruments.modern-acoustic]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/modern-acoustic-guitar/modern-acoustic-guitar-state.bin"
+
+[instruments.ukulele]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/lunar-ukulele/lunar-ukulele-state.bin"
+
+[instruments.upright]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/mums-upright/mums-upright-state.bin"
+
+[instruments.double-bass]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/fake-double-bass/fake-double-bass-state.bin"
+
+[instruments.garage-kit]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/garage-sale-kit/garage-sale-kit-state.bin"
+
+[instruments.salamander]
+impl = "vst"
+soundfont = "~/.vst3/DecentSampler.vst3"
+preset = "~/.local/share/sfz-libraries/SalamanderGrandPianoV3_44.1khz16bit/salamander-state.bin"
+
+[parts]
+vocal = "mg-nylon"
+vocal-chords = "mg-nylon"
+chords = "mg-nylon"
+ins = "upright"
+drums = "garage-kit"
+bass = "double-bass"
+main = "mg-nylon"

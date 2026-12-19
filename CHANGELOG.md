@@ -5,6 +5,23 @@ Release binaries are published by CI on GitHub Releases when a version
 tag is pushed; the notes there are generated from the commit history
 since the previous tag.
 
+## [0.3.2] - 2026-12-19
+
+### Added
+
+- `rsn --version` / `-V`.
+- MIT LICENSE.
+- Decent Sampler setup script (`scripts/setup-decent-sampler.sh`),
+  global-config template and preset-state generators under
+  `examples/`; CI now installs fluidsynth + GM soundfont + lilypond
+  so audio tests exercise their paths instead of skipping.
+
+### Fixed
+
+- VST preset preload: the helper now polls plugin state until
+  streamed samples register (stable `_fileLength` markers) instead
+  of a fixed wait, so first notes are not lost on large libraries.
+
 ## [0.3.1] - 2026-12-19
 
 ### Fixed

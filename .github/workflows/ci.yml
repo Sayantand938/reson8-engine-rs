@@ -14,6 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install audio tools (fluidsynth, GM soundfont, lilypond)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fluidsynth fluid-soundfont-gm lilypond
+          sudo mkdir -p /usr/share/soundfonts
+          sudo ln -sf /usr/share/sounds/sf2/FluidR3_GM.sf2 /usr/share/soundfonts/FluidR3_GM.sf2
       - name: Test
         # Audio tests self-skip when fluidsynth / a GM soundfont are
         # absent, and pdf tests handle a missing lilypond, so a plain
