@@ -2,15 +2,16 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--by-staff]\n");
 }
-fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>){
- let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None;
+fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>,bool){
+ let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None; let mut realize_chords=false;
  let mut i=0;
  while i<args.len(){
    match args[i].as_str(){
      "-o"|"--output"=>{ i+=1; if i<args.len(){ out=Some(args[i].clone()); } }
      "--check"=>{ check=true; }
+     "--realize-chords"=>{ realize_chords=true; }
      "--impl"=>{ i+=1; if i<args.len(){ impl_arg=Some(args[i].clone()); } }
      s if s.starts_with("--output=")=>{ out=Some(s["--output=".len()..].to_string()); }
      s if s.starts_with("--impl=")=>{ impl_arg=Some(s["--impl=".len()..].to_string()); }
@@ -19,7 +20,7 @@ fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>){
    }
    i+=1;
  }
- (pos,out,check,impl_arg)
+ (pos,out,check,impl_arg,realize_chords)
 }
 fn main(){
  let args:Vec<String>=std::env::args().collect();
@@ -275,6 +276,7 @@ fn run_audio(args: &[String]) -> i32 {
     let mut soundfont: Option<String> = None;
     let mut stems_dir: Option<String> = None;
     let mut by_staff = false;
+    let mut realize_chords = false;
     let mut stem_names = "auto".to_string();
     let mut sf_overrides_raw: Vec<String> = vec![];
     let mut i = 0;
@@ -287,6 +289,7 @@ fn run_audio(args: &[String]) -> i32 {
             "--stem-names" => { i += 1; if i < args.len() { stem_names = args[i].clone(); } else { eprintln!("rsn audio: argument --stem-names: expected one argument"); return 2; } }
             "--soundfont-for" => { i += 1; if i < args.len() { sf_overrides_raw.push(args[i].clone()); } else { eprintln!("rsn audio: argument --soundfont-for: expected one argument"); return 2; } }
             "--by-staff" => { by_staff = true; }
+            "--realize-chords" => { realize_chords = true; }
             s if s.starts_with("--output=") => { out = Some(s["--output=".len()..].to_string()); }
             s if s.starts_with("--impl=") => { impl_arg = Some(s["--impl=".len()..].to_string()); }
             s if s.starts_with("--soundfont=") => { soundfont = Some(s["--soundfont=".len()..].to_string()); }
@@ -336,7 +339,7 @@ fn run_audio(args: &[String]) -> i32 {
         }
     };
     if let Some(dir) = &stems_dir {
-        return run_audio_stems(&input, dir, by_staff, &stem_names, &sf, &sf_overrides, impl_arg.as_deref());
+        return run_audio_stems(&input, dir, by_staff, &stem_names, &sf, &sf_overrides, impl_arg.as_deref(), realize_chords);
     }
     if !sf_overrides.is_empty() {
         eprintln!("rsn audio: error: --soundfont-for only applies with --stems-dir");
@@ -359,6 +362,7 @@ fn run_audio(args: &[String]) -> i32 {
             eprintln!("{}", e.format()); return 1;
         }
     };
+    conv.realize_chords = realize_chords;
     let data = match conv.convert() {
         Ok(d) => d,
         Err(e) => { eprintln!("{}", e.format()); return 1; }
@@ -394,7 +398,7 @@ fn run_audio(args: &[String]) -> i32 {
         }
     }
 }
-fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, default_sf: &str, sf_overrides: &[(String, String)], impl_arg: Option<&str>) -> i32 {
+fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, default_sf: &str, sf_overrides: &[(String, String)], impl_arg: Option<&str>, realize_chords: bool) -> i32 {
     let mut conv = match Converter::from_path(input) {
         Ok(c) => c,
         Err(e) => {
@@ -402,6 +406,7 @@ fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, def
             eprintln!("{}", e.format()); return 1;
         }
     };
+    conv.realize_chords = realize_chords;
     let stems = match conv.convert_stems(by_staff) {
         Ok(s) => s,
         Err(e) => { eprintln!("{}", e.format()); return 1; }
@@ -584,10 +589,11 @@ fn strip_ext(p:&str)->String{
  }
 }
 fn run_midi(args:&[String])->i32{
- let (pos,out,check,_)=parse_args(args);
+ let (pos,out,check,_,realize_chords)=parse_args(args);
  if pos.is_empty(){ eprintln!("rsn midi: missing input"); return 2; }
  let input=&pos[0];
  let mut conv=match Converter::from_path(input){ Ok(c)=>c, Err(e)=>{ if e.code=="IO"{ eprintln!("{}: {}",input,e.message); return 2; } eprintln!("{}",e.format()); return 1; } };
+ conv.realize_chords=realize_chords;
  let data=match conv.convert(){ Ok(d)=>d, Err(e)=>{ eprintln!("{}",e.format()); return 1; } };
  for w in &conv.warnings{ eprintln!("{}",w); }
  let summary=format!("{} notes, {} bars played ({} written), {:.1} s",conv.stats_notes,conv.stats_bars_played,conv.stats_bars_written,conv.stats_seconds);
@@ -1094,6 +1100,7 @@ fn run_pipeline(args: &[String]) -> i32 {
             &sf,
             &opts.soundfont_for,
             opts.impl_arg.as_deref(),
+            false,
         );
         if code != 0 {
             eprintln!("rsn pipeline: stage 5 (audio) failed: rsn audio stems exited with code {}", code);

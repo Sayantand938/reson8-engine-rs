@@ -1,4 +1,5 @@
 pub mod abc;
+pub mod chords;
 pub mod barparser;
 pub mod convert;
 pub mod frac;

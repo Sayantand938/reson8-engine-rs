@@ -15,17 +15,30 @@ and hand-written parsers in place of Python `re`).
 
 | Command | Status | Notes |
 | --- | --- | --- |
-| `rsn midi <in.rsn> [-o out.mid] [--check]` | **implemented** | RSN → SMF (type 1, 960 PPQ), port of `rsn2midi.py` |
+| `rsn midi <in.rsn> [-o out.mid] [--check] [--realize-chords]` | **implemented** | RSN → SMF (type 1, 960 PPQ), port of `rsn2midi.py`; `--realize-chords` adds a strummed guitar-like part per `.ch` source part (off by default, output byte-identical) |
 | `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, port of `abc2rsn.py`; byte-identical on all golden corpora |
 | `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, port of `rsn2ly.py`; byte-identical on all golden corpora |
 | `rsn pdf <in.rsn> [-o out.pdf] [--png] [--paper a4\|a5\|letter]` | **implemented** | renders `.ly` to a temp dir, then shells to `lilypond` on PATH (clean error if missing); `--png` passes through |
-| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.sfz\|file.sf2] [--impl sfizz\|fluidsynth] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then `sfizz_render` (`.sfz`) or `fluidsynth -F` (`.sf2`); no default soundfont bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
+| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.sfz\|file.sf2] [--impl sfizz\|fluidsynth] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then `sfizz_render` (`.sfz`) or `fluidsynth -F` (`.sf2`); no default soundfont bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
 | `rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [`--device cpu\|cuda`] [--threads N] [--force]` | **implemented** | runs external SheetSage2 (`run_transcribe.py`) into a staging dir, installs `abc/<slug>.abc` + `transcribe/` artifacts; refuses to overwrite a differing abc (see below) |
 | `rsn pipeline <audio> --slug SLUG [transcribe flags] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz\|fluidsynth] [--by-staff]` | **implemented** | transcribe → abc→rsn → midi → pdf → audio stems as 5 numbered stages; resumable, `--force` replaces differing outputs |
 
 Exit codes for `midi` match the Python tool: `0` success, `1` RSN error
 (`<file>:<line>:<col> error RSN-<code>: <message>` on stderr), `2` IO error.
 Warnings use the same `RSN-W…` format.
+
+### Chord realization (`--realize-chords`)
+
+`rsn midi --realize-chords` (and `rsn audio --realize-chords`) adds, per part
+with `.ch` lines, a `Chords` part (`<part>-chords`, one treble staff) playing
+one root-position strummed chord per `.ch` segment (weights/durations/holds
+as parsed for W306; bars without `.ch` are rests; unknown symbols keep their
+W203 warning and emit no notes). Voicing: root is the lowest pitch ≥ MIDI 43
+(guitar register), quality/alteration pitch-class offsets per the table in
+`src/chords.rs` (sus/add/no/#b parts applied in token order; pitches above
+71 dropped). Notes are staggered 30 ms/string low→high with a −4 velocity
+gradient over the source part's dynamics. Default off: output is
+byte-identical to before (all goldens unchanged).
 
 ### Audio stems
 
@@ -162,7 +175,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 | Motifs (`let`/`$name`, transposition) | done |
 | Tablature (tunings, capo, h/p/slide linking, bends), percussion (GM kit, custom `kit`) | done |
 | Sustain/soft pedal CC64/CC67, ottava, transposition, articulations, slurs | done |
-| Lyrics / chord symbols / figured bass | parsed & checked, not performed (as in Python) |
+| Lyrics / chord symbols / figured bass | parsed & checked, not performed (as in Python); chord symbols are performed only with `--realize-chords` (`rsn midi`/`rsn audio`, see below) |
 | `abc2rsn.py` (ABC → RSN) | done — byte-identical on examples, fixtures, reson8 originals |
 | `rsn2ly.py` (RSN → LilyPond) | done — byte-identical `.ly` on 18 examples + 13 reson8 |
 | `rsn2pdf.py` (RSN → PDF via LilyPond) | done — twinkle + 13 reson8 render via `rsn pdf` |

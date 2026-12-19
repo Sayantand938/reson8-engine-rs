@@ -83,6 +83,8 @@ pub struct Converter{
  expanded:HashMap<String,String>,
  motif_text:usize,
  pub kit:HashMap<String,i128>,
+ pub realize_chords:bool,
+ chords_map:Vec<(String,usize)>,
  pub bars:Vec<GBar>,
  pending:Vec<(String,Vec<String>,Src)>,
  pub pickup:Option<F>,
@@ -146,7 +148,7 @@ impl Converter{
    }
    let title_val=fields.get("title").map(|v|yaml_string(v)).unwrap_or_default();
    let title=if title_val.is_empty(){None}else{Some(title_val)};
-   Ok(Converter{ path:path.to_string(), warnings:vec![], warned:HashSet::new(), lines, fields, title, parts:vec![], staves:vec![], motifs:HashMap::new(), expanded:HashMap::new(), motif_text:0, kit:gm_drums(), bars:vec![], pending:vec![], pickup:None, implicit:false, sys_entries:vec![], vmax:HashMap::new(), sstate:HashMap::new(), vstates:vec![], vstate_ids:vec![], records:vec![], g_key:vec![0;7], g_time:TimeSig::Sig(4,4), g_tempo:120.0, g_transpose:0, feel:None, slurs:vec![], tabs:HashMap::new(), grace_at:None, cur_src:Src::at(path,1), bar:0, arena:vec![], unsettled:vec![], trem2_ctx:None, slots:HashMap::new(), stats_notes:0, stats_tracks:0, stats_bars_played:0, stats_bars_written:0, stats_seconds:0.0, stats_end_tick:0 })
+   Ok(Converter{ path:path.to_string(), warnings:vec![], warned:HashSet::new(), lines, fields, title, parts:vec![], staves:vec![], motifs:HashMap::new(), expanded:HashMap::new(), motif_text:0, kit:gm_drums(), realize_chords:false, chords_map:vec![], bars:vec![], pending:vec![], pickup:None, implicit:false, sys_entries:vec![], vmax:HashMap::new(), sstate:HashMap::new(), vstates:vec![], vstate_ids:vec![], records:vec![], g_key:vec![0;7], g_time:TimeSig::Sig(4,4), g_tempo:120.0, g_transpose:0, feel:None, slurs:vec![], tabs:HashMap::new(), grace_at:None, cur_src:Src::at(path,1), bar:0, arena:vec![], unsettled:vec![], trem2_ctx:None, slots:HashMap::new(), stats_notes:0, stats_tracks:0, stats_bars_played:0, stats_bars_written:0, stats_seconds:0.0, stats_end_tick:0 })
  }
  pub fn warn(&mut self,code:&str,msg:&str,src:Src){
    let key=format!("{}|{}|{}:{}:{}",code,msg,src.file,src.line,src.col);
@@ -155,6 +157,7 @@ impl Converter{
  pub fn fail<T>(&self,code:&str,msg:&str,src:Src)->Res<T>{ Err(RSNError::new(code,msg,&src.file,src.line,src.col)) }
  pub fn pos(&self,col:i128)->Src{ Src::new(&self.cur_src.file,self.cur_src.line,self.cur_src.col+col) }
  pub fn bar_number(&self,index:i128)->i128{ index+if self.pickup.is_some(){0}else{1} }
+ pub fn set_realize_chords(&mut self,v:bool){ self.realize_chords=v; }
  pub fn part_idx(&self,id:&str)->Option<usize>{ self.parts.iter().position(|p|p.id==id) }
  pub fn staff_idx(&self,id:&str)->Option<usize>{ self.staves.iter().position(|s|s.id==id) }
  pub fn convert(&mut self)->Res<Vec<u8>>{
@@ -169,6 +172,7 @@ impl Converter{
    self.parse_structure()?;
    if self.bars.is_empty(){ return self.fail("E301","the file contains no music",Src::at(&self.path.clone(),1)); }
    self.prepare_structure()?;
+   if self.realize_chords&&self.chords_map.is_empty(){ self.add_chords_parts(); }
    self.render()?;
    Ok(())
  }
@@ -658,7 +662,7 @@ pub fn render(&mut self)->Res<()>{
          } _=>{} } }
        }
        let sig={ let ss=self.sstate.get(sid).unwrap(); ss.time_inline.clone().or_else(||self.staves[sidx].time.clone()).unwrap_or_else(||self.g_time.clone()) };
-       bar_sigs.insert(sid.clone(),sig.clone());
+       if self.chords_map.iter().all(|(cs,_)|cs!=sid){ bar_sigs.insert(sid.clone(),sig.clone()); }
        let l_cached:Option<F>=if g==0&&self.pickup.is_some(){ self.pickup.clone() } else if len_override.is_some(){ len_override.clone() } else if sig==TimeSig::Free{ None } else { sig.len() };
        if sidx==0{ rec.sig=match &sig{TimeSig::Sig(n,d)=>Some((*n,*d)),TimeSig::Free=>None}; }
        let mut used:Vec<Option<F>>=vec![];
@@ -704,14 +708,82 @@ pub fn render(&mut self)->Res<()>{
      let known:Vec<F>=rec.lengths.iter().filter_map(|(_,v)|*v).collect();
      let fallback=known.iter().copied().max().unwrap_or(F::one());
      for (_,v) in &mut rec.lengths{ if v.is_none(){ *v=Some(fallback); } }
-     self.records.push(rec);
+     if !self.chords_map.is_empty(){ self.realize_chords_bar(&mut rec,g); }
+    self.records.push(rec);
    }
    for (src,closed) in self.slurs.clone(){ if !closed{ return self.fail("E305","slur is never closed in its voice",src); } }
    self.check_hairpins()?;
    self.check_tab_links()?;
    Ok(())
  }
- pub fn carried(&self)->CarryState{
+  pub fn add_chords_parts(&mut self){
+   // One realized part per source part that has any .ch line, appended
+   // after the original parts (so staves[0]/conductor timing is
+   // unchanged). Program 25 = GM Acoustic Guitar (steel) for the
+   // fluidsynth case; sfizz routing ignores program.
+   let mut sources:Vec<usize>=vec![];
+   for gb in self.bars.clone(){
+     for (kind,sid,_,_) in &gb.symbols{
+       if kind!="ch"{continue;}
+       let pi=match self.staff_idx(sid){ Some(si)=>self.staves[si].part_idx, None=>match self.part_idx(sid){Some(p)=>p,None=>continue} };
+       if !sources.contains(&pi){ sources.push(pi); }
+     }
+   }
+   for pi in sources{
+     let src_id=self.parts[pi].id.clone();
+     let src=self.parts[pi].src.clone();
+     let mut cand=format!("{}-chords",src_id);
+     while self.part_idx(&cand).is_some()||self.staff_idx(&cand).is_some(){ cand.push_str("-chords"); }
+     let new_pi=self.parts.len();
+     self.parts.push(Part{id:cand.clone(),name:"Chords".to_string(),program:25,transpose:0,channel:0,order:new_pi,src:src.clone(),staff_ids:vec![cand.clone()]});
+     self.staves.push(Staff{id:cand.clone(),part_idx:new_pi,clef:"treble".to_string(),kind:"pitch".to_string(),key:None,time:None,tuning:None,capo:0,of:None,src});
+     self.chords_map.push((cand,pi));
+   }
+ }
+ pub fn realize_chords_bar(&mut self,rec:&mut BarRecord,g:usize){
+   let gb=self.bars[g].clone();
+   let map=self.chords_map.clone();
+   for (chords_sid,src_pi) in &map{
+     let src_part=self.parts[*src_pi].clone();
+     let mut candidates:Vec<String>=src_part.staff_ids.clone();
+     candidates.push(src_part.id.clone());
+     let mut found:Option<(String,String,Src)>=None;
+     for cand in &candidates{
+       if let Some((_,_,text,src))=gb.symbols.iter().find(|(k,s,_,_)|k=="ch"&&s==cand){ found=Some((cand.clone(),text.clone(),src.clone())); break; }
+     }
+     let first_staff=||->String{ src_part.staff_ids.first().cloned().unwrap_or_else(||self.staves[0].id.clone()) };
+     let src_sid=match &found{ Some((c,_,_)) if self.staff_idx(c).is_some()=>c.clone(), _=>first_staff() };
+     let bar_len=rec.lengths.iter().find(|(s,_)|s==&src_sid).and_then(|(_,v)|*v).unwrap_or(F::one());
+     if let Some(entry)=rec.lengths.iter_mut().find(|(s,_)|s.as_str()==chords_sid.as_str()){ entry.1=Some(bar_len); }
+     let dyn_clone:Vec<(F,String,i128,Src)>=rec.out(&src_sid).map(|o|o.dyn_.clone()).unwrap_or_default();
+     if rec.outs.iter().all(|(s,_)|s.as_str()!=chords_sid.as_str()){ rec.outs.push((chords_sid.clone(),BarOut::default())); }
+     if let Some(out)=rec.outs.iter_mut().find(|(s,_)|s.as_str()==chords_sid.as_str()).map(|(_,o)|o){ out.dyn_=dyn_clone; }
+     let Some((_,text,sym_src))=found else { continue; };
+     let segments=crate::chords::chord_segments(&text,bar_len);
+     if segments.is_empty(){ continue; }
+     let vid=format!("{}#v1",chords_sid);
+     let ms=ms_to_share(30,rec.tempo);
+     for seg in &segments{
+       let Some(tok)=&seg.token else { continue; };
+       if seg.dur<=F::zero(){ continue; }
+       let Some(pitches)=crate::chords::realize_symbol(tok) else { continue; };
+       let n=pitches.len();
+       if n==0{ continue; }
+       let mut step=F::zero();
+       if n>1{ let cap=(seg.dur/F::new(2,1))/F::int((n-1) as i128); step=if ms<cap{ms}else{cap}; }
+       for (hp,pitch) in pitches.iter().enumerate(){
+         let off=seg.start+F::int(hp as i128)*step;
+         let dur=seg.dur-F::int(hp as i128)*step;
+         if dur<=F::zero(){ continue; }
+         let mut nev=NoteEv::base(off,dur,*pitch,gate_normal(),-4*(hp as i128),1.0,false,&vid,chords_sid);
+         nev.skip_slot=true; nev.src=Some(sym_src.clone());
+         let nidx=self.arena.len(); self.arena.push(nev);
+         if let Some(out)=rec.outs.iter_mut().find(|(s,_)|s.as_str()==chords_sid.as_str()).map(|(_,o)|o){ out.notes.push(nidx); }
+       }
+     }
+   }
+ }
+pub fn carried(&self)->CarryState{
    let mut voices=HashMap::new();
    for (i,vid) in self.vstate_ids.iter().enumerate(){ let vs=&self.vstates[i]; voices.insert(vid.clone(),(vs.last_notes.clone(),vs.slurs.clone(),vs.phrases.clone())); }
    let mut staves=HashMap::new();

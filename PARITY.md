@@ -71,6 +71,17 @@ or `fluidsynth -ni -F` (found at `/usr/bin/fluidsynth`), selected by
 both produced non-silent WAVs. Missing binary / missing `--soundfont`
 error out (exit 1 / 2).
 
+Chord realization (`--realize-chords` on `rsn midi` and `rsn audio`, no Python
+oracle; default off and byte-identical, so the 18/18 goldens above are
+unchanged): each part with `.ch` lines gains a `<part>-chords` part (name
+`Chords`, one treble staff) with one strummed root-position chord per `.ch`
+segment (30 ms/string stagger, −4 velocity/string over the source dynamics;
+voicing table in `src/chords.rs`). Verified 2026-12-19: twinkle gains 21 notes
+(7 segments × triads); Amar (`amar-bhitoro-bahire.rsn`) gains 442 notes
+(126 segments; 640 → 1082) with warnings unchanged, and
+`rsn audio --realize-chords --stems-dir … --impl fluidsynth` with
+FluidR3_GM.sf2 renders `vocal-chords.wav` (442 notes) alongside vocal/ins.
+
 Per-stem rendering (`--stems-dir`, no Python oracle): stems are built by
 filtering the converter IR (`build_stems`: `ByPart` = conductor + that part's
 SMF track, `ByStaff` = notes filtered to one staff on the part's channel) —
