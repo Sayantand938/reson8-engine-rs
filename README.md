@@ -85,7 +85,7 @@ and hand-written parsers in place of Python `re`).
 | `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, Rust port of the retired Python ABC converter; byte-identical on all golden corpora |
 | `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, Rust port of the retired Python LilyPond emitter; byte-identical on all golden corpora |
 | `rsn pdf <in.rsn> [-o out.pdf] [--png] [--paper a4\|a5\|letter]` | **implemented** | renders `.ly` to a temp dir, then shells to `lilypond` on PATH (clean error if missing); `--png` passes through |
-| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.vst3] [--impl vst] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then Decent Sampler (`.vst3`) headlessly via the `rsn-vst-render` helper (`--features vst` build; the only renderer — `sfizz`/`fluidsynth` were removed and now error exit 2, and SFZ libraries load inside Decent Sampler via preset states); no default plugin bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
+| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.vst3] [--impl vst] [--reverb WET] [--loudnorm LUFS] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then Decent Sampler (`.vst3`) headlessly via the `rsn-vst-render` helper (`--features vst` build; the only renderer — `sfizz`/`fluidsynth` were removed and now error exit 2, and SFZ libraries load inside Decent Sampler via preset states); no default plugin bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
 | `rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [`--device cpu\|cuda`] [--threads N] [--force]` | **implemented** | runs external SheetSage2 (`run_transcribe.py`) into a staging dir, installs `abc/<slug>.abc` + `transcribe/` artifacts; refuses to overwrite a differing abc (see below) |
 | `rsn pipeline <audio> --slug SLUG [transcribe flags] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl vst] [--by-staff]` | **implemented** | transcribe → abc→rsn → midi → pdf → audio stems as 5 numbered stages; resumable, `--force` replaces differing outputs |
 
@@ -131,6 +131,12 @@ rsn audio in.rsn --stems-dir stems --soundfont ~/.vst3/DecentSampler.vst3 --impl
   sanitizing get a deterministic `-2`, `-3`, … suffix.
 - Manifest: one tab-separated line per stem on stdout —
   `stem<TAB><name><TAB>notes=<n><TAB>wav=<path><TAB>bytes=<n>`.
+- Post-processing: `--reverb WET` (0..1) and `--loudnorm LUFS`
+  (e.g. `-14` for YouTube parity) apply in-engine to the final
+  mix / single render only (stems stay dry; with `--stems-dir` they
+  require `--mix-out`): algorithmic reverb with a 1 s ring-out tail,
+  and BS.1770 loudness normalization to the target with a −1 dBTP
+  limiter.
 - Plugins: `--soundfont` (a `.vst3` bundle — Decent Sampler is the only
   renderer, via `--impl vst` and the `rsn-vst-render` helper) is required
   as the default for every stem, with a per-instrument preset/state

@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont plugin.vst3] [--impl vst] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl vst] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]\n  rsn renumber <input.rsn> [-o out.rsn]\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check] [--realize-chords]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont plugin.vst3] [--impl vst] [--reverb WET] [--loudnorm LUFS] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]\n  rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]\n  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl vst] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]\n  rsn renumber <input.rsn> [-o out.rsn]\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>,bool){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None; let mut realize_chords=false;
@@ -252,6 +252,8 @@ struct StemRenderOpts {
     impl_arg: Option<String>,
     config: Option<rsn::audiocfg::AudioCfg>,
     mix_out: Option<String>,
+    reverb: Option<f64>,
+    loudnorm: Option<f64>,
 }
 
 fn header_val(fields: &std::collections::HashMap<String, String>, key: &str) -> Option<String> {
@@ -497,6 +499,8 @@ fn run_audio(args: &[String]) -> i32 {
     let mut gain_overrides_raw: Vec<String> = vec![];
     let mut config_arg: Option<String> = None;
     let mut mix_out: Option<String> = None;
+    let mut reverb_raw: Option<String> = None;
+    let mut loudnorm_raw: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -510,6 +514,8 @@ fn run_audio(args: &[String]) -> i32 {
             "--gain-for" => { i += 1; if i < args.len() { gain_overrides_raw.push(args[i].clone()); } else { eprintln!("rsn audio: argument --gain-for: expected one argument"); return 2; } }
             "--config" => { i += 1; if i < args.len() { config_arg = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --config: expected one argument"); return 2; } }
             "--mix-out" => { i += 1; if i < args.len() { mix_out = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --mix-out: expected one argument"); return 2; } }
+            "--reverb" => { i += 1; if i < args.len() { reverb_raw = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --reverb: expected one argument"); return 2; } }
+            "--loudnorm" => { i += 1; if i < args.len() { loudnorm_raw = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --loudnorm: expected one argument"); return 2; } }
             "--by-staff" => { by_staff = true; }
             "--realize-chords" => { realize_chords = true; }
             s if s.starts_with("--output=") => { out = Some(s["--output=".len()..].to_string()); }
@@ -522,6 +528,8 @@ fn run_audio(args: &[String]) -> i32 {
             s if s.starts_with("--gain-for=") => { gain_overrides_raw.push(s["--gain-for=".len()..].to_string()); }
             s if s.starts_with("--config=") => { config_arg = Some(s["--config=".len()..].to_string()); }
             s if s.starts_with("--mix-out=") => { mix_out = Some(s["--mix-out=".len()..].to_string()); }
+            s if s.starts_with("--reverb=") => { reverb_raw = Some(s["--reverb=".len()..].to_string()); }
+            s if s.starts_with("--loudnorm=") => { loudnorm_raw = Some(s["--loudnorm=".len()..].to_string()); }
             "-h" | "--help" => { print_help(); return 0; }
             s if s.starts_with('-') && s.len() > 1 => { eprintln!("rsn audio: error: unrecognized arguments: {}", s); return 2; }
             s => pos.push(s.to_string()),
@@ -535,6 +543,20 @@ fn run_audio(args: &[String]) -> i32 {
         if im != "vst" {
             eprintln!("rsn audio: error: argument --impl: invalid choice: '{}' (choose from 'vst'; sfizz/fluidsynth rendering was removed — use Decent Sampler via --impl vst)", im);
             return 2;
+        }
+    }
+    let mut reverb_wet: Option<f64> = None;
+    if let Some(v) = &reverb_raw {
+        match v.trim().parse::<f64>() {
+            Ok(x) if x.is_finite() && (0.0..=1.0).contains(&x) => reverb_wet = Some(x),
+            _ => { eprintln!("rsn audio: error: argument --reverb: invalid value {:?} (expected a wet amount in 0..1, e.g. 0.3)", v); return 2; }
+        }
+    }
+    let mut loudnorm_target: Option<f64> = None;
+    if let Some(v) = &loudnorm_raw {
+        match v.trim().parse::<f64>() {
+            Ok(x) if x.is_finite() && (-36.0..=0.0).contains(&x) => loudnorm_target = Some(x),
+            _ => { eprintln!("rsn audio: error: argument --loudnorm: invalid value {:?} (expected a LUFS target in -36..0, e.g. -14)", v); return 2; }
         }
     }
     if stem_names != "auto" && stem_names != "part-id" {
@@ -585,6 +607,10 @@ fn run_audio(args: &[String]) -> i32 {
         eprintln!("rsn audio: error: --mix-out only applies with --stems-dir (mix the rendered stems into one WAV)");
         return 2;
     }
+    if (reverb_wet.is_some() || loudnorm_target.is_some()) && stems_dir.is_some() && mix_out.is_none() {
+        eprintln!("rsn audio: error: --reverb/--loudnorm post-process the final mix and need --mix-out with --stems-dir (stems stay dry)");
+        return 2;
+    }
     let config = match rsn::audiocfg::load_config(config_arg.as_deref()) {
         Ok(c) => c,
         Err(msg) => { eprintln!("{}", msg); return 2; }
@@ -598,6 +624,8 @@ fn run_audio(args: &[String]) -> i32 {
             impl_arg: impl_arg.clone(),
             config,
             mix_out: mix_out.clone(),
+            reverb: reverb_wet,
+            loudnorm: loudnorm_target,
         };
         return run_audio_stems(&input, dir, by_staff, &stem_names, &opts, realize_chords);
     }
@@ -682,6 +710,13 @@ fn run_audio(args: &[String]) -> i32 {
                 let tail = tail_lines(&combined_output(&o), 30);
                 eprintln!("{} failed for {} (exit {}):\n{}", rend_name, input, code, tail);
                 return 1;
+            }
+            if reverb_wet.is_some() || loudnorm_target.is_some() {
+                if let Err(e) = rsn::post::apply_in_place(std::path::Path::new(&outpath), reverb_wet, loudnorm_target) {
+                    eprintln!("{}", e);
+                    return 1;
+                }
+                println!("post\t{}\treverb={:?} loudnorm={:?}", outpath, reverb_wet, loudnorm_target);
             }
             println!("Wrote {}", outpath);
             0
@@ -840,7 +875,16 @@ fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, opt
                 if info.scale < 1.0 {
                     eprintln!("rsn audio: warning: mix peak {:.4} exceeds 0.99; scaled by {:.4} to avoid clipping (lower a --gain-for/config gain to keep levels)", info.peak, info.scale);
                 }
+                if opts.reverb.is_some() || opts.loudnorm.is_some() {
+                    if let Err(e) = rsn::post::apply_in_place(std::path::Path::new(mix_out), opts.reverb, opts.loudnorm) {
+                        eprintln!("{}", e);
+                        return 1;
+                    }
+                }
                 println!("mix\t{}\tframes={}\tpeak={:.4}\tscale={:.4}", mix_out, info.frames, info.peak, info.scale);
+                if opts.reverb.is_some() || opts.loudnorm.is_some() {
+                    println!("post\t{}\treverb={:?} loudnorm={:?}", mix_out, opts.reverb, opts.loudnorm);
+                }
             }
             Err(msg) => { eprintln!("{}", msg); return 1; }
         }
@@ -1584,6 +1628,8 @@ fn run_pipeline(args: &[String]) -> i32 {
             impl_arg: opts.impl_arg.clone(),
             config: cfg,
             mix_out: opts.mix_out.clone(),
+            reverb: None,
+            loudnorm: None,
         };
         let code = run_audio_stems(
             &rsn_path.to_string_lossy(),

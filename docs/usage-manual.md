@@ -37,7 +37,7 @@ USAGE:
   rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]
   rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]
   rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]
-  rsn audio <input.rsn> [-o out.wav] [--soundfont plugin.vst3] [--impl vst] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]
+  rsn audio <input.rsn> [-o out.wav] [--soundfont plugin.vst3] [--impl vst] [--reverb WET] [--loudnorm LUFS] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]
   rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]
   rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl vst] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]
   rsn renumber <input.rsn> [-o out.rsn]
@@ -201,7 +201,8 @@ $RSN audio song.rsn --stems-dir stems --realize-chords --mix-out final.wav
 - Incompatible combinations exit 2: `-o` with `--stems-dir`;
   `--soundfont-for`, `--impl-for` or `--gain-for` without
   `--stems-dir`; `--mix-out` without `--stems-dir`;
-  `--stem-names part-id` with `--by-staff`.
+  `--stem-names part-id` with `--by-staff`; `--reverb` or
+  `--loudnorm` with `--stems-dir` but no `--mix-out`.
 - `--impl-for PART=ENGINE` (repeatable) picks the renderer for one
   part (`vst` — the only renderer; the removed engines error exit 2);
   `--gain-for PART=GAIN`
@@ -215,6 +216,14 @@ $RSN audio song.rsn --stems-dir stems --realize-chords --mix-out final.wav
   would exceed 0.99 the whole mix is scaled down by one factor (balance
   preserved) with a warning, so the mix never clips. Prints
   `mix<TAB><path><TAB>frames=<n><TAB>peak=<peak><TAB>scale=<factor>`.
+
+- `--reverb WET` (0..1) and `--loudnorm LUFS` (e.g. `-14` for
+  YouTube parity) post-process only the final mix / single render
+  inside the engine — stems stay dry. Reverb is algorithmic
+  (Freeverb-style) with a 1 s ring-out tail appended; loudness
+  normalization is BS.1770 integrated loudness to the target with
+  a −1 dBTP lookahead limiter. With `--stems-dir` they require
+  `--mix-out`. Prints a `post` manifest line when applied.
 
 ### Audio config: global profiles, RSN header, CLI
 

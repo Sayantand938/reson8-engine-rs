@@ -5,6 +5,16 @@ Release binaries are published by CI on GitHub Releases when a version
 tag is pushed; the notes there are generated from the commit history
 since the previous tag.
 
+## [Unreleased]
+
+### Added
+
+- `rsn audio --reverb WET --loudnorm LUFS`: in-engine post-processing
+  of the final mix / single render (stems stay dry) — algorithmic
+  reverb and BS.1770 loudness normalization to a target (e.g. −14
+  LUFS for YouTube parity) with a −1 dBTP ceiling. New `src/post.rs`
+  (std-only DSP, no new dependencies).
+
 ## [1.0.1] - 2026-12-19
 
 ### Fixed

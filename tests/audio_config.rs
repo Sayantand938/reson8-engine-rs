@@ -331,3 +331,74 @@ fn explicit_soundfont_still_gets_config_preset() {
     let logged2 = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(!logged2.contains("--preset"), "preset paired with a different plugin must not be passed; argv:\n{}", logged2);
 }
+
+#[test]
+fn audio_post_flags_reverb_and_loudnorm() {
+    // --reverb/--loudnorm post-process only the final mix (stems stay
+    // dry and byte-identical); invalid values and stems-without-mix
+    // are exit 2. Uses the fake-helper pattern with a real sine WAV.
+    let dir = tmpdir("postflags");
+    let helper = dir.join("fake-helper.sh");
+    std::fs::write(&helper, "#!/bin/sh\nprev=\"\"\nout=\"\"\nfor a in \"$@\"; do if [ \"$prev\" = \"--wav\" ]; then out=\"$a\"; fi; prev=\"$a\"; done\ncp \"$FAKE_WAV\" \"$out\"\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut wav: Vec<u8> = vec![];
+    let mut samples: Vec<i16> = vec![];
+    for i in 0..48000i64 {
+        let v = (0.25 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 48000.0).sin() * 32767.0).round() as i16;
+        samples.push(v);
+    }
+    let data_len = (samples.len() * 2) as u32;
+    wav.extend_from_slice(b"RIFF"); wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVE"); wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); wav.extend_from_slice(&48000u32.to_le_bytes());
+    wav.extend_from_slice(&96000u32.to_le_bytes()); wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes()); wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    for s in &samples { wav.extend_from_slice(&s.to_le_bytes()); }
+    let fake = dir.join("fake.wav");
+    std::fs::write(&fake, &wav).unwrap();
+    let plugin = dir.join("plugin.vst3");
+    std::fs::write(&plugin, b"fake").unwrap();
+    let src = dir.join("one.rsn");
+    std::fs::write(&src, "rsn 1.0\n---\ntitle: \"T\"\n---\nkey C time 4/4 tempo 100\n| c4 c4 g4 g4 |]\n").unwrap();
+    let src_s = src.to_str().unwrap();
+    let plugin_s = plugin.to_str().unwrap();
+    let run = |args: &[&str]| -> Output {
+        Command::new(bin()).args(args)
+            .env("RSN_CONFIG", "")
+            .env("RSN_VST_RENDER", helper.to_str().unwrap())
+            .env("FAKE_WAV", fake.to_str().unwrap())
+            .output().unwrap()
+    };
+    let o = run(&["audio", src_s, "--reverb", "2"]);
+    assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--reverb"));
+    let o = run(&["audio", src_s, "--loudnorm", "abc"]);
+    assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--loudnorm"));
+    let o = run(&["audio", src_s, "--stems-dir", dir.join("s0").to_str().unwrap(), "--soundfont", plugin_s, "--impl", "vst", "--reverb", "0.3"]);
+    assert_eq!(o.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--mix-out"));
+    // Single render: reverb pads a 1s tail, loudnorm caps the peak.
+    let outwav = dir.join("out.wav");
+    let o = run(&["audio", src_s, "-o", outwav.to_str().unwrap(), "--soundfont", plugin_s, "--impl", "vst", "--reverb", "0.32", "--loudnorm", "-14"]);
+    assert!(o.status.success(), "single post render failed: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("post\t"), "post line missing: {}", String::from_utf8_lossy(&o.stdout));
+    let (frames, max_abs) = wav_frames(&outwav);
+    assert_eq!(frames, 96000, "reverb tail padding");
+    assert!(max_abs > 0 && max_abs <= 30000, "post peak out of bounds: {}", max_abs);
+    let out_bytes = std::fs::read(&outwav).unwrap();
+    assert!(out_bytes[44 + 96000..].iter().any(|b| *b != 0), "reverb tail silent");
+    // Stems: dry stem byte-identical; mix post-processed (= form).
+    let sdir = dir.join("stems");
+    let mix = dir.join("mix.wav");
+    let o = run(&["audio", src_s, "--stems-dir", sdir.to_str().unwrap(), "--soundfont", plugin_s, "--impl", "vst", "--mix-out", mix.to_str().unwrap(), "--loudnorm=-20"]);
+    assert!(o.status.success(), "stems post render failed: {}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read(sdir.join("main.wav")).unwrap(), wav, "stem must stay dry");
+    let (mframes, mmax) = wav_frames(&mix);
+    assert_eq!(mframes, 48000, "loudnorm-only must preserve length");
+    assert!(mmax > 0 && mmax <= 30000, "mix post peak out of bounds: {}", mmax);
+    assert_ne!(std::fs::read(&mix).unwrap(), wav, "mix must be post-processed");
+}

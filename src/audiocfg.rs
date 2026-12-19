@@ -251,7 +251,7 @@ pub struct MixInfo {
     pub scale: f64,
 }
 
-fn parse_wav(bytes: &[u8], display: &str) -> Result<(u32, u16, usize, usize), String> {
+pub(crate) fn parse_wav(bytes: &[u8], display: &str) -> Result<(u32, u16, usize, usize), String> {
     let err = |m: &str| format!("rsn audio: mix: {}: {}", display, m);
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(err("not a WAV file"));
