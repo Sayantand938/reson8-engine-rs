@@ -2,7 +2,7 @@ use rsn::convert::Converter;
 use std::process::exit;
 
 fn print_help(){
- eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth]\n");
+ eprintln!("rsn - RSN tools\n\nUSAGE:\n  rsn midi <input.rsn> [-o out.mid] [--check]\n  rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]\n  rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]\n  rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]\n  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...]]\n");
 }
 fn parse_args(args:&[String])->(Vec<String>,Option<String>,bool,Option<String>){
  let mut pos=vec![]; let mut out=None; let mut check=false; let mut impl_arg=None;
@@ -221,20 +221,76 @@ fn run_pdf(args: &[String]) -> i32 {
     0
 }
 
+enum Rend { Sfizz(std::path::PathBuf), Fluid(std::path::PathBuf) }
+fn rend_name(r: &Rend) -> String {
+    match r { Rend::Sfizz(p) | Rend::Fluid(p) => p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
+}
+fn resolve_renderer(impl_arg: Option<&str>, sf: &str) -> Result<Rend, (i32, String)> {
+    let want_sfizz = match impl_arg {
+        Some("sfizz") => true,
+        Some("fluidsynth") => false,
+        _ => sf.to_lowercase().ends_with(".sfz"),
+    };
+    if want_sfizz {
+        match which("sfizz_render").or_else(|| which("sfizz")) {
+            Some(p) => Ok(Rend::Sfizz(p)),
+            None => Err((1, "rsn audio: sfizz_render not found on PATH; install sfizz_render (or fluidsynth with an .sf2 soundfont) to render audio".to_string())),
+        }
+    } else if sf.to_lowercase().ends_with(".sf2") || impl_arg == Some("fluidsynth") {
+        match which("fluidsynth") {
+            Some(p) => Ok(Rend::Fluid(p)),
+            None => Err((1, "rsn audio: fluidsynth not found on PATH; install fluidsynth to render audio".to_string())),
+        }
+    } else {
+        Err((2, format!("rsn audio: cannot infer a renderer for soundfont {:?}; pass --impl sfizz (for .sfz) or --impl fluidsynth (for .sf2)", sf)))
+    }
+}
+fn render_wav(rend: &Rend, sf: &str, mid_path: &std::path::Path, outpath: &std::path::Path) -> std::io::Result<std::process::Output> {
+    match rend {
+        Rend::Sfizz(bin) => std::process::Command::new(bin)
+            .arg("--sfz").arg(sf)
+            .arg("--midi").arg(mid_path)
+            .arg("--wav").arg(outpath)
+            .output(),
+        Rend::Fluid(bin) => std::process::Command::new(bin)
+            .arg("-ni")
+            .arg("-F").arg(outpath)
+            .arg(sf)
+            .arg(mid_path)
+            .output(),
+    }
+}
+fn sanitize_stem_name(s: &str) -> String {
+    let mut out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' }).collect();
+    while out.starts_with('.') { out.remove(0); }
+    if out.is_empty() { out = "stem".to_string(); }
+    out
+}
 fn run_audio(args: &[String]) -> i32 {
     let mut pos: Vec<String> = vec![];
     let mut out: Option<String> = None;
     let mut impl_arg: Option<String> = None;
     let mut soundfont: Option<String> = None;
+    let mut stems_dir: Option<String> = None;
+    let mut by_staff = false;
+    let mut stem_names = "auto".to_string();
+    let mut sf_overrides_raw: Vec<String> = vec![];
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "-o" | "--output" => { i += 1; if i < args.len() { out = Some(args[i].clone()); } else { eprintln!("rsn audio: argument -o/--output: expected one argument"); return 2; } }
             "--impl" => { i += 1; if i < args.len() { impl_arg = Some(args[i].clone()); } }
             "--soundfont" => { i += 1; if i < args.len() { soundfont = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --soundfont: expected one argument"); return 2; } }
+            "--stems-dir" => { i += 1; if i < args.len() { stems_dir = Some(args[i].clone()); } else { eprintln!("rsn audio: argument --stems-dir: expected one argument"); return 2; } }
+            "--stem-names" => { i += 1; if i < args.len() { stem_names = args[i].clone(); } else { eprintln!("rsn audio: argument --stem-names: expected one argument"); return 2; } }
+            "--soundfont-for" => { i += 1; if i < args.len() { sf_overrides_raw.push(args[i].clone()); } else { eprintln!("rsn audio: argument --soundfont-for: expected one argument"); return 2; } }
+            "--by-staff" => { by_staff = true; }
             s if s.starts_with("--output=") => { out = Some(s["--output=".len()..].to_string()); }
             s if s.starts_with("--impl=") => { impl_arg = Some(s["--impl=".len()..].to_string()); }
             s if s.starts_with("--soundfont=") => { soundfont = Some(s["--soundfont=".len()..].to_string()); }
+            s if s.starts_with("--stems-dir=") => { stems_dir = Some(s["--stems-dir=".len()..].to_string()); }
+            s if s.starts_with("--stem-names=") => { stem_names = s["--stem-names=".len()..].to_string(); }
+            s if s.starts_with("--soundfont-for=") => { sf_overrides_raw.push(s["--soundfont-for=".len()..].to_string()); }
             "-h" | "--help" => { print_help(); return 0; }
             s if s.starts_with('-') && s.len() > 1 => { eprintln!("rsn audio: error: unrecognized arguments: {}", s); return 2; }
             s => pos.push(s.to_string()),
@@ -250,6 +306,25 @@ fn run_audio(args: &[String]) -> i32 {
             return 2;
         }
     }
+    if stem_names != "auto" && stem_names != "part-id" {
+        eprintln!("rsn audio: error: argument --stem-names: invalid choice: '{}' (choose from 'auto', 'part-id')", stem_names);
+        return 2;
+    }
+    if by_staff && stem_names == "part-id" {
+        eprintln!("rsn audio: error: --stem-names part-id cannot be combined with --by-staff (per-staff stems would collide); use --stem-names auto");
+        return 2;
+    }
+    let mut sf_overrides: Vec<(String, String)> = vec![];
+    for raw in &sf_overrides_raw {
+        match raw.split_once('=') {
+            Some((part, p)) if !part.is_empty() && !p.is_empty() => sf_overrides.push((part.to_string(), p.to_string())),
+            _ => { eprintln!("rsn audio: error: argument --soundfont-for: expected PART=PATH, got {:?}", raw); return 2; }
+        }
+    }
+    if stems_dir.is_some() && out.is_some() {
+        eprintln!("rsn audio: error: -o/--output cannot be combined with --stems-dir (stems are written one file per stem into the stems directory)");
+        return 2;
+    }
     let sf = match &soundfont {
         Some(s) => s.clone(),
         None => {
@@ -258,36 +333,18 @@ fn run_audio(args: &[String]) -> i32 {
             return 2;
         }
     };
-    // Resolve renderer binary.
-    enum Rend { Sfizz(std::path::PathBuf), Fluid(std::path::PathBuf) }
-    let want_sfizz = match impl_arg.as_deref() {
-        Some("sfizz") => true,
-        Some("fluidsynth") => false,
-        _ => sf.to_lowercase().ends_with(".sfz"),
-    };
-    let rend = if want_sfizz {
-        match which("sfizz_render").or_else(|| which("sfizz")) {
-            Some(p) => Rend::Sfizz(p),
-            None => {
-                eprintln!("rsn audio: sfizz_render not found on PATH; install sfizz_render (or fluidsynth with an .sf2 soundfont) to render audio");
-                return 1;
-            }
-        }
-    } else if sf.to_lowercase().ends_with(".sf2") || impl_arg.as_deref() == Some("fluidsynth") {
-        match which("fluidsynth") {
-            Some(p) => Rend::Fluid(p),
-            None => {
-                eprintln!("rsn audio: fluidsynth not found on PATH; install fluidsynth to render audio");
-                return 1;
-            }
-        }
-    } else {
-        eprintln!("rsn audio: cannot infer a renderer for soundfont {:?}; pass --impl sfizz (for .sfz) or --impl fluidsynth (for .sf2)", sf);
+    if let Some(dir) = &stems_dir {
+        return run_audio_stems(&input, dir, by_staff, &stem_names, &sf, &sf_overrides, impl_arg.as_deref());
+    }
+    if !sf_overrides.is_empty() {
+        eprintln!("rsn audio: error: --soundfont-for only applies with --stems-dir");
         return 2;
+    }
+    let rend = match resolve_renderer(impl_arg.as_deref(), &sf) {
+        Ok(r) => r,
+        Err((code, msg)) => { eprintln!("{}", msg); return code; }
     };
-    let rend_name = match &rend {
-        Rend::Sfizz(p) | Rend::Fluid(p) => p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
-    };
+    let rend_name = rend_name(&rend);
     if !std::path::Path::new(&sf).is_file() {
         eprintln!("{}: No such file or directory", sf);
         return 2;
@@ -316,19 +373,7 @@ fn run_audio(args: &[String]) -> i32 {
         return 2;
     }
     let outpath = out.unwrap_or_else(|| format!("{}.wav", strip_ext(&input)));
-    let proc = match &rend {
-        Rend::Sfizz(bin) => std::process::Command::new(bin)
-            .arg("--sfz").arg(&sf)
-            .arg("--midi").arg(&mid_path)
-            .arg("--wav").arg(&outpath)
-            .output(),
-        Rend::Fluid(bin) => std::process::Command::new(bin)
-            .arg("-ni")
-            .arg("-F").arg(&outpath)
-            .arg(&sf)
-            .arg(&mid_path)
-            .output(),
-    };
+    let proc = render_wav(&rend, &sf, &mid_path, std::path::Path::new(&outpath));
     let _ = std::fs::remove_dir_all(&td);
     match proc {
         Ok(o) => {
@@ -347,6 +392,111 @@ fn run_audio(args: &[String]) -> i32 {
         }
     }
 }
+fn run_audio_stems(input: &str, dir: &str, by_staff: bool, stem_names: &str, default_sf: &str, sf_overrides: &[(String, String)], impl_arg: Option<&str>) -> i32 {
+    let mut conv = match Converter::from_path(input) {
+        Ok(c) => c,
+        Err(e) => {
+            if e.code == "IO" { eprintln!("{}: {}", input, e.message); return 2; }
+            eprintln!("{}", e.format()); return 1;
+        }
+    };
+    let stems = match conv.convert_stems(by_staff) {
+        Ok(s) => s,
+        Err(e) => { eprintln!("{}", e.format()); return 1; }
+    };
+    for w in &conv.warnings.clone() { eprintln!("{}", w); }
+    // Validate --soundfont-for parts before rendering anything.
+    let mut known_parts: Vec<String> = vec![];
+    for (info, _) in &stems { if !known_parts.contains(&info.part_id) { known_parts.push(info.part_id.clone()); } }
+    for (part, _) in sf_overrides {
+        if !known_parts.contains(part) {
+            eprintln!("rsn audio: error: --soundfont-for: unknown part {:?} (known parts: {})", part, known_parts.join(", "));
+            return 2;
+        }
+    }
+    let font_for = |part_id: &str| -> String {
+        let mut font = default_sf.to_string();
+        for (p, path) in sf_overrides { if p == part_id { font = path.clone(); } }
+        font
+    };
+    // Resolve a renderer per distinct soundfont used, and check the files exist.
+    let mut fonts: Vec<String> = vec![];
+    for (info, _) in &stems { let f = font_for(&info.part_id); if !fonts.contains(&f) { fonts.push(f); } }
+    let mut rends: Vec<(String, Rend)> = vec![];
+    for f in &fonts {
+        match resolve_renderer(impl_arg, f) {
+            Ok(r) => rends.push((f.clone(), r)),
+            Err((code, msg)) => { eprintln!("{}", msg); return code; }
+        }
+        if !std::path::Path::new(f).is_file() {
+            eprintln!("{}: No such file or directory", f);
+            return 2;
+        }
+    }
+    let rend_for = |f: &str| -> &Rend { &rends.iter().find(|(x, _)| x == f).unwrap().1 };
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        eprintln!("{}: {}", dir, e);
+        return 2;
+    }
+    let td = match make_temp_dir("rsnaudiostems") {
+        Ok(d) => d,
+        Err(e) => { eprintln!("{}: {}", input, e); return 2; }
+    };
+    let mut used_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (idx, (info, midi)) in stems.iter().enumerate() {
+        let base_raw = if stem_names == "part-id" {
+            info.part_id.clone()
+        } else if by_staff {
+            let suffix = match &info.staff_id {
+                Some(sid) => sid.strip_prefix(&format!("{}.", info.part_id)).unwrap_or(sid.as_str()).to_string(),
+                None => info.part_id.clone(),
+            };
+            format!("{}-{}", info.part_id, suffix)
+        } else {
+            info.part_id.clone()
+        };
+        let mut base = sanitize_stem_name(&base_raw);
+        if used_names.contains(&base) {
+            let mut n = 2;
+            loop {
+                let cand = format!("{}-{}", base, n);
+                if !used_names.contains(&cand) { base = cand; break; }
+                n += 1;
+            }
+        }
+        used_names.insert(base.clone());
+        let wav_path = std::path::Path::new(dir).join(format!("{}.wav", base));
+        let mid_path = td.join(format!("stem{}.mid", idx));
+        if let Err(e) = std::fs::write(&mid_path, midi) {
+            let _ = std::fs::remove_dir_all(&td);
+            eprintln!("{}: {}", input, e);
+            return 2;
+        }
+        let font = font_for(&info.part_id);
+        let rend = rend_for(&font);
+        match render_wav(rend, &font, &mid_path, &wav_path) {
+            Ok(o) => {
+                let code = o.status.code().unwrap_or(-1);
+                if code != 0 || !wav_path.is_file() {
+                    let tail = tail_lines(&combined_output(&o), 30);
+                    let _ = std::fs::remove_dir_all(&td);
+                    eprintln!("{} failed for {} (stem {} , exit {}):\n{}", rend_name(rend), input, base, code, tail);
+                    return 1;
+                }
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&td);
+                eprintln!("rsn audio: {}: {}", rend_name(rend), e);
+                return 1;
+            }
+        }
+        let bytes = std::fs::metadata(&wav_path).map(|m| m.len()).unwrap_or(0);
+        println!("stem\t{}\tnotes={}\twav={}\tbytes={}", base, info.notes, wav_path.to_string_lossy(), bytes);
+    }
+    let _ = std::fs::remove_dir_all(&td);
+    0
+}
+
 fn run_abc(args:&[String])->i32{
  let mut pos:Vec<String>=vec![];
  let mut out:Option<String>=None;
