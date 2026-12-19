@@ -229,4 +229,130 @@ fn test_includes() {
     let mf = parse_midi(&data);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(pitches(&mf), vec!["E4","F4","G4","A4"]);
+}// ---- Errors (Python test_rsn2midi.Errors) ----
+#[test]
+fn test_error_codes() {
+    let cases: Vec<(&str,String)> = vec![
+        ("E101", song("| c4:2 d4:2 e4:4 |")),
+        ("E102", song("| c4:4 d4:4 |")),
+        ("E103", song("| c4:4@2 d4 e4 |")),
+        ("E106", song_h("| c4 d4 |", "time none")),
+        ("E201", song("part a \"A\"\npart b \"B\"\n\na: | c4 | d4 |\nb: | c4 |")),
+        ("E202", song("part a \"A\"\npart b \"B\"\n\na: |: c4 :|\nb: | c4 |")),
+        ("E203", song("|: c |1 d :|3 e |]")),
+        ("E204", song(r"| c4 \ds |")),
+        ("E301", song("| c4 ~ d4 e4 |")),
+        ("E302", song(r"| c4 \nonsense d4 e4 f4 |")),
+        ("E305", song("| c4 d4) e4 f4 |")),
+        ("E401", song("| c4 |\n\nvln: | d4 |")),
+        ("E402", song("let a = | $a |\n\n| $a |")),
+        ("E403", song("let a = c4\nlet a = d4\n\n| $a |")),
+        ("E405", "rsn 2.0\n\n| c4 |\n".to_string()),
+        ("E308", song("| c4 d e4 f4 |")),
+    ];
+    for (want, text) in &cases {
+        let e = err_of(text);
+        assert_eq!(&e.code, want, "text={:?} err={}", text, e.format());
+    }
+}
+#[test]
+fn test_error_message_format() {
+    let e = match convert_named("song.rsn", &song("| c4 d4 e4 f4 |\n| c4:2 d4:2 e4:4 |")) {
+        Ok(_) => panic!("expected error"),
+        Err(e) => e,
+    };
+    let msg = e.format();
+    assert!(msg.starts_with("song.rsn:"), "msg={}", msg);
+    assert!(msg.contains(" error RSN-E101: "), "msg={}", msg);
+}
+// ---- AccidentalOrder (Python test_rsn2midi.AccidentalOrder) ----
+fn voices(lines: &[&str]) -> Vec<String> { voices_h(lines, "time 4/4") }
+fn voices_h(lines: &[&str], header: &str) -> Vec<String> {
+    let text = format!("rsn 1.0\n{}\n\npart a \"A\"\n\n{}\n", header, lines.join("\n"));
+    let (_, mf) = convert(&text);
+    pitches(&mf)
+}
+#[test]
+fn test_tied_accidental_crosses_the_bar_line() {
+    let (_, mf) = convert(&song("| f#4@4~ | f4@4 |"));
+    let got: Vec<(String,f64)> = notes(&mf,None).iter().map(|n| (n.2.clone(), round_to(n.1,2))).collect();
+    assert_eq!(got, vec![("F#4".to_string(),7.6)]);
+    let (_, mf) = convert(&song("| f#4@4~ | f4@4~ | f4@4 |"));
+    assert_eq!(pitches(&mf), vec!["F#4"]);
+    let (_, mf) = convert(&song("| [c#4,f#4]@4~ | [c4,f4]@4 |"));
+    assert_eq!(pitches(&mf), vec!["C#4","F#4"]);
+}
+#[test]
+fn test_tied_accidental_carries_only_to_the_tied_into_note() {
+    let (_, mf) = convert(&song("| f#4@4~ | f4 f4 f5 r |"));
+    assert_eq!(pitches(&mf), vec!["F#4","F4","F5"]);
+    let (_, mf) = convert(&song("| f#4@4 | f4@4 |"));
+    assert_eq!(pitches(&mf), vec!["F#4","F4"]);
+}
+#[test]
+fn test_tied_accidental_is_kept_per_voice() {
+    assert_eq!(voices(&["a:    | f#4@4~ | f4@4 |", "a.v2: | c4@4   | r f4@3 |"]), vec!["C4","F#4","F4"]);
+}
+#[test]
+fn test_tie_into_both_endings() {
+    let (_, mf) = convert(&song("|: c4@2 f#4@2~ |1 f4@4 :|2 f4@4 |]"));
+    let got: Vec<(String,f64)> = notes(&mf,None).iter().map(|n| (n.2.clone(), round_to(n.1,2))).collect();
+    assert_eq!(got, vec![("C4".to_string(),1.8),("F#4".to_string(),5.6),("C4".to_string(),1.8),("F#4".to_string(),5.6)]);
+}
+#[test]
+fn test_tie_inside_an_ending_does_not_reach_the_next_ending() {
+    let played = |body: &str| -> Vec<i128> {
+        let (_, mf) = convert(&song_h(body, "time 1/4"));
+        played_notes(&mf)
+    };
+    let heard = played("|: c5 |1 fb5~ | fb5 :|2 g5 | f5 |]");
+    assert_eq!(*heard.last().unwrap(), 77);
+    assert_eq!(heard, vec![72,76,72,79,77]);
+    assert_eq!(played("|: c5 |1 g5 :|2 fb5~ | fb5 :|3 g5 | f5 |]"), vec![72,79,72,76,72,79,77]);
+}
+#[test]
+fn test_later_sharp_in_an_earlier_voice_does_not_reach_back() {
+    assert_eq!(voices(&["a:    | c4 d4 e4 f#4 |", "a.v2: | f#4 r r r |".replace("f#4","f4").as_str()]), vec!["C4","F4","D4","E4","F#4"]);
+    let (_, mf) = convert(&song("| [c5 d5 e5 f#4, f4 r r r]@4 |"));
+    let got: Vec<String> = notes(&mf,None).iter().filter(|n| n.2.starts_with('F')).map(|n| n.2.clone()).collect();
+    assert_eq!(got, vec!["F4","F#4"]);
+}
+#[test]
+fn test_earlier_sharp_in_a_later_voice_applies() {
+    assert_eq!(voices(&["a:    | r r r f4 |", "a.v2: | f#4 r r r |"]), vec!["F#4","F#4"]);
+}
+#[test]
+fn test_mid_bar_key_change_applies_by_time() {
+    assert_eq!(voices_h(&[r"a:    | c5@2 \key D c5@2 |", "a.v2: | f4@2 f4@2 |"], "time 4/4"), vec!["C5","F4","C#5","F#4"]);
+}
+#[test]
+fn test_accidental_on_a_grace_note_comes_before_its_main_note() {
+    let (_, mf) = convert(&song(r"| \grace[g4 f#4] f4 f4 r r |"));
+    assert_eq!(pitches(&mf), vec!["G4","F#4","F#4","F#4"]);
+}
+// ---- Motifs (Python test_rsn2midi.Motifs) ----
+#[test]
+fn test_dollar_in_text_and_lyrics_is_not_a_motif() {
+    let text = song("let a = | c4^\"$a $5\" d4 e4 f4 |\n\n| $a |\nly: | $a costs $5 now |");
+    let (conv, mf) = convert(&text);
+    assert_eq!(pitches(&mf), vec!["C4","D4","E4","F4"]);
+    assert_eq!(conv.warnings, Vec::<String>::new());
+}
+#[test]
+fn test_malformed_reference() {
+    for refr in ["$5","$","$riff^","$riff^x","$riff^-","$riff@2","$riff:2"] {
+        let text = song(&format!("let riff = [c4 d4]\n\n| c4 {} |", refr));
+        let e = err_of(&text);
+        assert_eq!(e.code, "E303", "ref={} err={}", refr, e.format());
+        assert!(e.message.contains("malformed motif reference"), "ref={} msg={}", refr, e.message);
+        assert!(e.message.contains(refr), "ref={} msg={}", refr, e.message);
+        assert_eq!((e.line,e.col), (6,6), "ref={} err={}", refr, e.format());
+    }
+}
+#[test]
+fn test_nested_and_circular_motifs() {
+    let (_, mf) = convert(&song("let a = c4 d4\nlet b = $a $a^12\n\n| $b |"));
+    assert_eq!(pitches(&mf), vec!["C4","D4","C5","D5"]);
+    let e = err_of(&song("let a = $b\nlet b = $a\n\n| $a |"));
+    assert_eq!(e.code, "E402");
 }
