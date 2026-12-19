@@ -24,19 +24,22 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             asset: rsn-linux-x86_64
+            helper: rsn-vst-render-linux-x86_64
           - os: macos-latest
             target: aarch64-apple-darwin
             asset: rsn-macos-arm64
+            helper: rsn-vst-render-macos-arm64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset: rsn-windows-x86_64.exe
+            helper: rsn-vst-render-windows-x86_64.exe
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked --features vst --target ${{ matrix.target }}
       - name: Package binary and checksum
         shell: bash
         run: |
@@ -46,10 +49,17 @@ jobs:
           "$bin" --help >/dev/null 2>&1 || true
           (sha256sum "${{ matrix.asset }}" || shasum -a 256 "${{ matrix.asset }}") > "${{ matrix.asset }}.sha256"
           cat "${{ matrix.asset }}.sha256"
+          hbin="target/${{ matrix.target }}/release/rsn-vst-render"
+          [ -f "$hbin.exe" ] && hbin="$hbin.exe"
+          cp "$hbin" "${{ matrix.helper }}"
+          (sha256sum "${{ matrix.helper }}" || shasum -a 256 "${{ matrix.helper }}") > "${{ matrix.helper }}.sha256"
+          cat "${{ matrix.helper }}.sha256"
       - name: Publish release asset
         uses: softprops/action-gh-release@v2
         with:
           files: |
             ${{ matrix.asset }}
             ${{ matrix.asset }}.sha256
+            ${{ matrix.helper }}
+            ${{ matrix.helper }}.sha256
           generate_release_notes: true

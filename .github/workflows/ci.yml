@@ -19,6 +19,6 @@ jobs:
         # absent, and pdf tests handle a missing lilypond, so a plain
         # runner is enough. RSN_CONFIG="" isolates tests from any
         # machine-global audio config.
-        run: cargo test --locked
+        run: cargo test --locked --features vst
         env:
           RSN_CONFIG: ""

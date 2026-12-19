@@ -155,6 +155,13 @@ impl AudioCfg {
     pub fn defaults_impl(&self) -> Option<String> {
         self.get("defaults.impl").map(|s| s.to_string())
     }
+    pub fn defaults_preset(&self) -> Option<String> {
+        self.get("defaults.preset").map(expand_home)
+    }
+    pub fn instrument_preset(&self, name: &str) -> Option<String> {
+        self.get(&format!("instruments.{}.preset", name))
+            .map(expand_home)
+    }
     pub fn part_instrument(&self, part: &str) -> Option<String> {
         self.get(&format!("parts.{}", part)).map(|s| s.to_string())
     }

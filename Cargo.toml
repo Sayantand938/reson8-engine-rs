@@ -1,6 +1,16 @@
 [package]
 name = "rsn"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 
+[features]
+default = []
+vst = ["dep:vst3-host"]
+
 [dependencies]
+vst3-host = { version = "0.11", default-features = false, optional = true }
+
+[[bin]]
+name = "rsn-vst-render"
+path = "src/bin/vst-render.rs"
+required-features = ["vst"]

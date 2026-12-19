@@ -35,9 +35,9 @@ USAGE:
   rsn abc <input.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]
   rsn ly <input.rsn> [-o out.ly] [--paper a4|a5|letter]
   rsn pdf <input.rsn> [-o out.pdf] [--png] [--paper a4|a5|letter]
-  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]
+  rsn audio <input.rsn> [-o out.wav] [--soundfont file.sfz|file.sf2] [--impl sfizz|fluidsynth|vst] [--config FILE] [--realize-chords] [--stems-dir DIR [--by-staff] [--stem-names auto|part-id] [--soundfont-for PART=PATH ...] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE]]
   rsn transcribe <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force]
-  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]
+  rsn pipeline <audio> --slug SLUG [--out-root DIR] [--sheetsage2 PATH] [--python PATH] [--max-seconds N] [--device cpu|cuda] [--threads N] [--force] [--skip-pdf] [--skip-audio] [--soundfont PATH] [--soundfont-for PART=PATH ...] [--impl sfizz|fluidsynth|vst] [--config FILE] [--impl-for PART=ENGINE ...] [--gain-for PART=GAIN ...] [--mix-out FILE] [--by-staff]
   rsn renumber <input.rsn> [-o out.rsn]
 ```
 
@@ -167,10 +167,21 @@ $RSN audio song.rsn --stems-dir stems --realize-chords --mix-out final.wav
   below). If no layer supplies a font, the command exits 2 naming
   `--soundfont` and reports which renderer binaries are on PATH. A
   nonexistent soundfont file also exits 2.
-- `--impl sfizz|fluidsynth` picks the renderer; otherwise it is inferred
-  from the extension: `.sfz` → `sfizz_render` (falling back to `sfizz`) on
-  PATH, `.sf2` → `fluidsynth` on PATH. A missing renderer binary exits 1;
+- `--impl sfizz|fluidsynth|vst` picks the renderer; otherwise it is
+  inferred from the extension: `.sfz` → `sfizz_render` (falling back to
+  `sfizz`) on PATH, `.sf2` → `fluidsynth` on PATH, `.vst3` → the
+  `rsn-vst-render` helper (see below). A missing renderer binary exits 1;
   a soundfont whose renderer cannot be inferred exits 2 (pass `--impl`).
+- **VST (`--impl vst`, requires a `--features vst` build):** the
+  `--soundfont` is a `.vst3` plugin bundle, rendered headlessly by the
+  sibling `rsn-vst-render` helper (found next to the `rsn` binary, on
+  PATH, or via `$RSN_VST_RENDER`). It feeds the stem MIDI to the plugin
+  in blocks at 48 kHz and writes 16-bit WAV, like the other renderers,
+  so stems and `--mix-out` work unchanged. A plugin preset/state can be
+  supplied per instrument with `preset = "<path>"` in a global-config
+  instrument profile (or `audio.<part>.preset` in the RSN header);
+  `.vstpreset` files and raw plugin state files are both accepted.
+  sfizz/fluidsynth remain supported as fallbacks.
   The default output without `-o` is `<input-stem>.wav`.
 - `--realize-chords` behaves as for `midi`, including any `midi.gchord`
   pattern.

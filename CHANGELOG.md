@@ -5,6 +5,20 @@ Release binaries are published by CI on GitHub Releases when a version
 tag is pushed; the notes there are generated from the commit history
 since the previous tag.
 
+## [0.3.0] - 2026-12-19
+
+### Added
+
+- Headless VST3 rendering (`--impl vst` / `.vst3` inference, also via
+  `--impl-for` and global-config instruments): the new
+  `rsn-vst-render` helper binary (built with `--features vst`, so
+  default builds stay dependency-free) loads a `.vst3` plugin with
+  the `vst3-host` crate and bounces stem MIDI to 48 kHz WAV,
+  including a preload wait for streaming samplers and optional
+  preset/state files (`preset =` in instrument profiles,
+  `audio.<part>.preset` in the RSN header). sfizz/fluidsynth remain
+  supported as fallbacks.
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed
