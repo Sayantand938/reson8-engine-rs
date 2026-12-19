@@ -193,3 +193,21 @@ fn pdf_renders_twinkle() {
         eprintln!("pdf twinkle: {} bytes, {} page(s) (pdfinfo)", bytes.len(), pages);
     }
 }
+
+#[test]
+fn ly_staff_music_is_braced() {
+    // Regression: single-voice staff music was emitted unbraced
+    // (\new Staff \with {...} \clef ... <notes>), so LilyPond treated
+    // each bar as a new implicit staff (PDF exploded vertically), and
+    // in a chord staff every vocal bar became simultaneous at time 0.
+    // Every staff's music must be one sequential { ... } expression.
+    let dir = tmpdir("braced");
+    let rsn = dir.join("two-staff.rsn");
+    std::fs::write(&rsn, "rsn 1.0\n---\ntitle: T\n---\nkey F  time 4/4  tempo 77\n\npart vocal \"Vocal Melody\"\nstaff vocal clef=treble\npart ins \"Ins Melody\"\nstaff ins clef=treble\n\nvocal.ch: | Bbmaj7 | F |\nvocal:    | R | d4 f4 d4 f4 |\nins:      | a4 a4 a4 a4 | R |\n").unwrap();
+    let out = dir.join("two-staff.ly");
+    let o = Command::new(bin()).arg("ly").arg(&rsn).arg("-o").arg(&out).output().unwrap();
+    assert!(o.status.success(), "rsn ly failed: {}", String::from_utf8_lossy(&o.stderr));
+    let ly = std::fs::read_to_string(&out).unwrap();
+    let braced_clefs = ly.matches("{ \\clef").count();
+    assert_eq!(braced_clefs, 2, "each staff's music must be wrapped in braces with clef inside; got:\n{}", ly);
+}

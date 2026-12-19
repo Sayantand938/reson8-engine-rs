@@ -1776,7 +1776,14 @@ fn assemble(conv: &Converter, emitter: &mut Emitter, paper_key: &str) -> Res<Str
                 streams.push(toks);
             }
             let inner: Vec<String> = if streams.len() == 1 {
-                streams.into_iter().next().unwrap()
+                // Brace the music: a bare note sequence after \new Staff is
+                // re-parsed by LilyPond as a new implicit context per bar
+                // (vertical explosion in PDF), and inside << >> every bar
+                // would be simultaneous at time zero.
+                let mut toks = vec!["{".to_string()];
+                toks.extend(streams.into_iter().next().unwrap());
+                toks.push("}".to_string());
+                toks
             } else {
                 let mut inner: Vec<String> = vec!["<<".to_string()];
                 for (i, s) in streams.iter().enumerate() {
