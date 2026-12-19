@@ -276,7 +276,7 @@ fn lyric_syllable(syl: &str) -> String {
     format!("\"{}\"", s2.replace('\\', "\\\\"))
 }
 
-fn lyric_tokens_for_bar(text: &str) -> Vec<String> {
+pub fn lyric_tokens_for_bar(text: &str) -> Vec<String> {
     // tokenize: quoted strings or non-whitespace runs
     let chars: Vec<char> = text.chars().collect();
     let mut toks: Vec<String> = vec![];
@@ -383,7 +383,7 @@ fn chord_ext_tokens(rest: &str, paren: &str) -> Vec<(String, String)> {
     toks
 }
 
-fn chord_base_for_token(tok: &str) -> Option<(String, Option<String>)> {
+pub fn chord_base_for_token(tok: &str) -> Option<(String, Option<String>)> {
     if ["", "_", "r", "s", "R", "N.C."].contains(&tok) { return None; }
     let chars: Vec<char> = tok.chars().collect();
     if chars.is_empty() || !('A'..='G').contains(&chars[0]) { return None; }
