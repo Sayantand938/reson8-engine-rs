@@ -19,11 +19,44 @@ and hand-written parsers in place of Python `re`).
 | `rsn abc <in.abc> [-o out.rsn] [--tune N] [--midi] [--stdout]` | **implemented** | ABC → RSN, port of `abc2rsn.py`; byte-identical on all golden corpora |
 | `rsn ly <in.rsn> [-o out.ly] [--paper a4\|a5\|letter\|screen]` | **implemented** | RSN → LilyPond, port of `rsn2ly.py`; byte-identical on all golden corpora |
 | `rsn pdf <in.rsn> [-o out.pdf] [--png] [--paper a4\|a5\|letter]` | **implemented** | renders `.ly` to a temp dir, then shells to `lilypond` on PATH (clean error if missing); `--png` passes through |
-| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.sfz\|file.sf2] [--impl sfizz\|fluidsynth]` | **implemented** | renders `.mid` to a temp dir, then `sfizz_render` (`.sfz`) or `fluidsynth -F` (`.sf2`); no default soundfont bundled |
+| `rsn audio <in.rsn> [-o out.wav] [--soundfont file.sfz\|file.sf2] [--impl sfizz\|fluidsynth] [--stems-dir DIR [--by-staff] [--stem-names auto\|part-id] [--soundfont-for PART=PATH ...]]` | **implemented** | renders `.mid` to a temp dir, then `sfizz_render` (`.sfz`) or `fluidsynth -F` (`.sf2`); no default soundfont bundled; `--stems-dir` renders one WAV per part/staff instead of the mix |
 
 Exit codes for `midi` match the Python tool: `0` success, `1` RSN error
 (`<file>:<line>:<col> error RSN-<code>: <message>` on stderr), `2` IO error.
 Warnings use the same `RSN-W…` format.
+
+### Audio stems
+
+Without `--stems-dir`, `rsn audio` renders the full mix (previous behaviour).
+With `--stems-dir DIR` it renders one WAV **per part** (a part's staves together
+on the part's channel/track), or one WAV **per staff** with `--by-staff`.
+Stems are built by filtering the converter's merged note arena
+(`Converter::build_stems`/`convert_stems` in `src/convert.rs`): each stem MIDI is
+the conductor track plus that unit's track, written by the same SMF writer —
+the full-mix (`StemMode::All`) output is unchanged. (Splitting the mix SMF by
+track would work per part — the type-1 layout is conductor + one track per
+part — but a part's staves share that track and channel, so `--by-staff`
+needs the IR filter.)
+
+```
+rsn audio in.rsn --stems-dir stems --soundfont font.sf2
+rsn audio in.rsn --stems-dir stems --by-staff --soundfont font.sfz
+rsn audio in.rsn --stems-dir stems --soundfont font.sf2 --soundfont-for bass=other.sf2
+```
+
+- File naming: `<part-id>.wav` (sanitized); with `--by-staff`, `auto` naming is
+  `<part-id>-<staff-suffix>.wav`. `--stem-names part-id` forces the bare part
+  id and cannot be combined with `--by-staff` (exit 2). Collisions after
+  sanitizing get a deterministic `-2`, `-3`, … suffix.
+- Manifest: one tab-separated line per stem on stdout —
+  `stem<TAB><name><TAB>notes=<n><TAB>wav=<path><TAB>bytes=<n>`.
+- Soundfonts: `--soundfont` is required as the default for every stem.
+  Repeated `--soundfont-for PART=PATH` overrides the font (sfz/sf2) for one
+  part (both its staves under `--by-staff`); an unknown part exits 2 naming
+  it, before anything is rendered. `--impl` applies to all stems; otherwise
+  the renderer is inferred per soundfont from its extension.
+- Rendering is deterministic: repeated runs produce byte-identical WAVs with
+  both fluidsynth and sfizz_render (verified in `tests/audio_stems.rs`).
 
 ## Architecture
 
@@ -89,7 +122,7 @@ The Rust code mirrors the Python pass structure (structure → form/play-order
 | `abc2rsn.py` (ABC → RSN) | done — byte-identical on examples, fixtures, reson8 originals |
 | `rsn2ly.py` (RSN → LilyPond) | done — byte-identical `.ly` on 18 examples + 13 reson8 |
 | `rsn2pdf.py` (RSN → PDF via LilyPond) | done — twinkle + 13 reson8 render via `rsn pdf` |
-| Audio rendering (sfizz/fluidsynth) | done (no Python oracle) — `rsn audio --soundfont …` |
+| Audio rendering (sfizz/fluidsynth) | done (no Python oracle) — `rsn audio --soundfont …`, plus per-part/per-staff stems via `--stems-dir` |
 
 ## Build & test
 
@@ -109,6 +142,10 @@ committed `.mid`) and byte-compares against the committed `.mid`,
 printing per-file PASS/FAIL with the first-diff offset. If the oracle
 checkout is not next to this crate it skips gracefully; point
 `RSN_EXAMPLES_DIR` at the Python repo's `examples/` directory to force it.
+`tests/audio_stems.rs` renders stems with the system fluidsynth + an `.sf2`
+(`RSN_TEST_SOUNDFONT` overrides the search; skips when neither is available),
+checks the WAVs are non-silent with a dependency-free RIFF parser, and asserts
+repeat-run determinism.
 
 ## Roadmap
 

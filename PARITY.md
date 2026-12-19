@@ -71,6 +71,21 @@ or `fluidsynth -ni -F` (found at `/usr/bin/fluidsynth`), selected by
 both produced non-silent WAVs. Missing binary / missing `--soundfont`
 error out (exit 1 / 2).
 
+Per-stem rendering (`--stems-dir`, no Python oracle): stems are built by
+filtering the converter IR (`build_stems`: `ByPart` = conductor + that part's
+SMF track, `ByStaff` = notes filtered to one staff on the part's channel) —
+not by splitting mix-SMF bytes, which cannot separate a part's staves.
+Verified 2026-12-19 with the system FluidR3_GM.sf2 + fluidsynth, and with a
+crafted sine `.sfz` + sfizz_render: twinkle -> 1 stem (`main`, 14 notes ==
+mix, WAV byte-identical to the mix render); `examples/abc/voices.rsn` ->
+`soprano`/`bass` stems (18 + 18 = 36 notes == mix, 3.4MB/3.1MB,
+non-silent, mutually different); `3-little-waltz.rsn --by-staff` ->
+`pno-rh`/`pno-lh` (20 + 32 = 52 notes == mix); `--soundfont-for bass=…`
+changes only the bass stem. Errors: `--stems-dir` without `--soundfont`
+exits 2 naming the flag; `--soundfont-for` with an unknown part exits 2
+naming it and writes nothing. Repeat runs are byte-identical under both
+renderers (determinism asserted in `tests/audio_stems.rs`).
+
 ## Extra differential checks (not committed goldens)
 
 - ABC fixtures → Python `abc2rsn.py` → both converters: broken-rhythm,
