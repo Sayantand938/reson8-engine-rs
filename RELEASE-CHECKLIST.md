@@ -4,6 +4,62 @@ Current state: v0.2.1 tagged locally, 293 tests passing, release
 binaries built locally in `dist/`. GitHub remote/CI not yet pushed.
 Work top to bottom; P0 items block a public release.
 
+## Fix list (post-v0.3.1, 2026-12-19)
+
+Ordered by impact. Checked-off items need a listen/test, not just code.
+
+### Sound — eka musical quality
+
+- [ ] Dynamics: lead/ins are all velocity 80 (no dynamics tokens in the
+      RSN). Add phrase dynamics (downbeat/phrase accents, softer
+      offbeats) to the lead; verify varied velocity distribution in
+      the rendered MIDI and approve by ear.
+- [ ] Pick the guitar timbre by A/B: MG Soft vs Meta Nylon vs Spanish
+      SFZ at matched loudness, same RSN; freeze the winner as the
+      default and remove the others from the default path.
+- [ ] Set per-stem gains ([gains] in the global config): MG Soft lead
+      runs ~7 dB below the upright piano stem; lead should sit on top
+      of chords/piano in verses.
+- [ ] A/B the collapsed lead against the pre-collapse repeats
+      (backup was /tmp/eka-before-merge.rsn); keep whichever the user
+      prefers musically, not just by note count.
+- [ ] After any RSN musical change, regenerate MIDI + PDF + stems +
+      mix together and commit the PDF, so notation never drifts
+      from audio.
+
+### Reproducibility — fresh machine / fresh clone
+
+- [ ] Version the Decent Sampler setup: setup script or doc pinning
+      the official 1.48.0 Linux tarball URL, install to ~/.vst3.
+- [ ] Back up the global config: commit a template copy (engine
+      examples/ or studio docs/) — ~/.config/reson8/config.toml is
+      currently the only copy and contains absolute home paths.
+- [ ] Keep the Decent preset-state generator with the libraries:
+      make-decent-state.py + decent-default-state.bin live in
+      ~/.local/share/sfz-libraries/ only; document regeneration in
+      the manual so states can be rebuilt from pack .dspreset files.
+- [ ] Helper preload wait is a fixed 2 s after preset load; verify
+      first-note integrity on the largest pack (Modern Acoustic,
+      275 MB) full-song render, or poll plugin readiness instead.
+- [ ] Test the .vstpreset preset path in the helper (only raw state
+      files are proven so far).
+
+### Engine / pipeline decisions
+
+- [ ] Salamander piano in Decent Sampler: _samplePath to the .sfz
+      loads silently (verified); either write an SFZ->dspreset
+      converter script or accept Mum's Upright as the Decent piano.
+- [ ] sfizz/fluidsynth remain dormant fallbacks in the engine
+      (decided); keep them out of all default profiles/configs.
+
+### Public release (see P0–P2 below, still open)
+
+- [ ] GitHub remote + push, CI green (with fluidsynth/lilypond
+      installed so audio tests run), release-workflow dry run.
+- [ ] LICENSE file + Cargo license field.
+- [ ] Fix skills-hub doc drift (midi.swing, mix.gains_by_channel).
+- [ ] rsn --version.
+
 ## P0 — blockers
 
 - [ ] Re-authenticate `gh` (`gh auth login -h github.com`), create the
